@@ -79,6 +79,19 @@ So: **ready = every device is `running`**.
 | POST | `/rpc` | `{"method":"memory.read","params":{"device_id":5,"start":0,"count":4}}` | read holding registers |
 | POST | `/rpc` | `{"method":"memory.write","params":{"device_id":5,"start":0,"values":[1,2]}}` | write holding registers |
 
+> **Shutdown semantics (S502b — do not conflate the two verbs)**
+>
+> - `devices.stop_all` stops the **virtual devices only**. The engine keeps running and keeps answering
+>   `/status`; the response is `{"stopped":N,"note":"devices only; use system.shutdown to stop engine"}`.
+>   It never returns a `shutdown` field (contractually asserted in `api::tests`).
+> - `system.shutdown` is the **only** way to stop the process. Native: fires the graceful hook
+>   (send RELEASE -> flush the pcap queue -> `exit(0)`), response `{"shutdown":true,...}`.
+>   Sim: no hook is injected, so it reports `{"shutdown":false,"note":"no shutdown hook (sim mode)"}` and
+>   the process keeps running — honest reporting, not a failure.
+> - **Never use `devices.stop_all` to end a run.** Pre-S502b builds wired it to the shutdown hook, so
+>   scripts written against that assumption either kill the engine (old builds) or silently leave it
+>   running (current builds). Stop the engine with `system.shutdown`; restart devices individually with
+>   `devices.stop` / `devices.start` when you only need a device-level re-registration.
 ## CLI
 
 ~~~text

@@ -16,10 +16,10 @@ use std::sync::Arc;
 pub struct AppState {
     pub registry: Arc<EngineRegistry>,
     pub memories: std::sync::Mutex<HashMap<u32, MemoryHandle>>,
-    /// A1（fw-align/rev-t14）：stop_all → 优雅停机钩子。native 模式由 main.rs
-    /// serve 注入（向 engine tick 线程发停机信号，tick 线程执行 shutdown_flush：
-    /// 发 RELEASE → 冲刷 pcap 队列 → 退出 tick 循环）。sim 模式为 None（零回归）。
-    /// S502b：语义已拆分 —— devices.stop_all 只停设备；system.shutdown 才是停进程入口。
+    /// 优雅停机钩子（**只由 system.shutdown 触发**，devices.stop_all 不再触发）。
+    /// native 模式由 main.rs serve 注入（向 engine tick 线程发停机信号，tick 线程执行
+    /// shutdown_flush：发 RELEASE → 冲刷 pcap 队列 → 退出 tick 循环）。sim 模式为 None。
+    /// S502b 语义拆分：devices.stop_all = 只停设备；system.shutdown = 停进程（唯一入口）。
     pub shutdown_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -105,7 +105,12 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
         "devices.start_all" => Ok(json!({ "started": st.registry.start_all() })),
         // S502b：语义拆分 —— devices.stop_all **只停设备**，不再触发进程停机
         // （S498G 定案：原实现把它注入成优雅停机钩子，任何脚本误调即 engine 自杀 → RPC 10061）。
-        "devices.stop_all" => Ok(json!({ "stopped": st.registry.stop_all() })),
+        "devices.stop_all" => Ok(json!({
+            "stopped": st.registry.stop_all(),
+            // S502b 治理：显式回告语义 —— 只停设备，引擎继续；停进程必须走 system.shutdown
+            // （native 由 system.shutdown 触发优雅停机：发 RELEASE + 冲刷 pcap 后再 exit）
+            "note": "devices only; use system.shutdown to stop engine",
+        })),
         // S502b：显式停进程入口（native 由 main.rs 注入 shutdown 钩子；sim 无钩子则如实回报 false）
         "system.shutdown" => {
             let had = st.has_shutdown_hook();
@@ -230,4 +235,4 @@ mod tests {
         let r = dispatch(&app, json!({ "method": "devices.start", "params": { "device_id": 99 } })).await;
         assert_eq!(r["ok"], false);
     }
-}
+}        assert_eq!(r["result"]["note"], "devices only; use system.shutdown to stop engine", "stop_all 必须回告语义：{r}");

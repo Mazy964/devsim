@@ -115,8 +115,9 @@ fn spawn_heartbeat_logger(alive: &'static std::sync::atomic::AtomicU64) {
     });
 }
 
-/// native 引擎 tick 循环。收到 stop_all 信号（A1 优雅停机）时执行
-/// shutdown_flush（发 RELEASE + 冲刷 pcap 队列）后退出循环；否则永不返回。
+/// native 引擎 tick 循环。收到**停机钩子**信号（S502b 起只由 system.shutdown 触发；
+/// devices.stop_all 不再发该信号）时执行 shutdown_flush（发 RELEASE + 冲刷 pcap 队列）
+/// 后退出循环；否则永不返回。
 #[cfg(feature = "native")]
 fn native_engine_loop(
     mut nl: devsim_engine::runtime::native::NativeLoop,
@@ -127,7 +128,7 @@ fn native_engine_loop(
     let mut reported = false;
     let mut last_heart = 0u64;
     loop {
-        // A1：stop_all 优雅停机——tick 线程内发 RELEASE + 冲刷 pcap 队列后退出
+        // S502b：system.shutdown 优雅停机——tick 线程内发 RELEASE + 冲刷 pcap 队列后退出
         // （shutdown_flush 全程在持有 pcap 句柄的线程上跑，C1 未破）
         if stop_rx.try_recv().is_ok() {
             nl.shutdown_flush();
@@ -179,9 +180,9 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     if let Some(v) = dual_delay { cfg.dhcp.dual_delay_ms = v; }
     let registry = Arc::new(EngineRegistry::new());
 
-    // A1：stop_all 优雅停机信号通道（HTTP devices.stop_all 触发；run_guarded
-    // kill 无 ctrlc ⇒ stop_all 是 RELEASE 优雅路径唯一入口）。shutdown_flush
-    // 经 stop_rx 在 tick 线程执行，全程持有 pcap 句柄的线程（C1 未破）。
+    // S502b：优雅停机信号通道（**只由 HTTP system.shutdown 触发**；devices.stop_all
+    // 只停设备、不发该信号）。run_guarded kill 无 ctrlc ⇒ system.shutdown 是 RELEASE
+    // 优雅路径唯一入口。shutdown_flush 经 stop_rx 在 tick 线程执行，全程持有 pcap 句柄（C1 未破）。
     #[cfg(feature = "native")]
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     if let Some(ref nic_name) = native {
@@ -269,8 +270,8 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     // C5：current_thread
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio ct runtime");
     let state = Arc::new(devsim_engine::api::AppState::new(registry));
-    // A1：native 模式注入 stop_all → 优雅停机钩子（发信号给 tick 线程执行
-    // shutdown_flush）。sim 模式不注入（registry.stop_all 原路径，零回归）。
+    // S502b：native 模式注入**优雅停机钩子**（只被 system.shutdown 调用；发信号给 tick
+    // 线程执行 shutdown_flush）。sim 模式不注入（system.shutdown 如实回报 shutdown:false）。
     #[cfg(feature = "native")]
     if native.is_some() {
         state.set_shutdown_hook(Box::new(move || {
