@@ -1,0 +1,3024 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>源码优化说明</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            line-height: 1.8;
+            color: #333;
+            background-color: #f9f9f9;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        h1, h2, h3, h4 {
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #2980b9;
+            text-align: center;
+            border-bottom: 3px solid #2980b9;
+        }
+
+        h2 {
+            font-size: 1.8em;
+        }
+
+        h3 {
+            font-size: 1.4em;
+            border-bottom: 1px solid #bdc3c7;
+        }
+
+        p {
+            margin: 15px 0;
+            text-indent: 2em;
+        }
+
+        ul, ol {
+            margin: 15px 0 15px 30px;
+        }
+
+        li {
+            margin: 5px 0;
+        }
+
+        /* 目录样式 */
+        .toc-container {
+            background-color: #ecf0f1;
+            border-left: 5px solid #3498db;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .toc-container h2 {
+            color: #2c3e50;
+            font-size: 1.5em;
+            border-bottom: none;
+            margin-top: 0;
+        }
+
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+
+        .toc li {
+            margin: 8px 0;
+            padding-left: 10px;
+        }
+
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .toc a:hover {
+            color: #e74c3c;
+            text-decoration: underline;
+        }
+
+        .toc ul ul {
+            padding-left: 25px;
+        }
+
+        /* 代码块样式 */
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "Courier New", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+
+        /* 表格样式 */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        th, td {
+            border: 1px solid #bdc3c7;
+            padding: 12px;
+            text-align: left;
+            text-indent: 0;
+        }
+
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+
+        tr:nth-child(even) {
+            background-color: #ecf0f1;
+        }
+
+        tr:hover {
+            background-color: #d5dbdb;
+        }
+
+        /* 强调样式 */
+        strong {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        em {
+            font-style: italic;
+            color: #8e44ad;
+        }
+
+        /* 锚点偏移，防止被导航栏遮挡 */
+        [id] {
+            scroll-margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>源码优化说明</h1>
+
+        <!-- 目录 -->
+        
+
+        <!-- 主要内容 -->
+        <div class="content">
+            <h1 id="cm941sim"><a class="toclink" href="#cm941sim">CM941Sim 源码优化说明</a></h1>
+<blockquote>
+<p><strong>关于名字</strong>：本工程原名 <strong>CMDBServer</strong>（他人提供，旧交付物 <code>CMDBServer_v1.6.7 ~ v1.7.9.exe</code>）。<br />
+2026-09 起独立为 <strong>CM941Sim</strong>，版本从 <strong>v1.0.0</strong> 重新计数 —— 本文各轮记录里出现的<br />
+<code>CMDBServer_v1.x</code> / "界面标题 v1.7.9" 等都是<strong>当时的历史状态</strong>，保留原样以便对照。<br />
+改名映射见 <code>架构说明.md</code> 开头。</p>
+<p>改动日期：2026-09 ｜ 对应交付物：本目录（<code>embededsoftware/code/CM941Sim/source/</code> 源码树）<br />
+依据：<code>../../优化建议.md</code>（由已发布 exe + 593MB 真实运行日志反推的问题清单）<br />
+验证：<code>python tests\test_optimizations.py</code>（在项目根目录下执行） → <strong>254 项全部通过</strong>（离线可跑，不需要 scapy / 管理员权限）<br />
+范围：第一轮＝日志/DHCP 续约/线程 join/打包（第 1–5 节）；第二轮＝Modbus TCP 健壮性与资源回收（第 6 节）；第三轮＝设备清单持久化 + 发包自愈（第 7 节）；第四轮＝TCP 重传保护/GUI 线程安全/死代码与手册（第 8 节）；<strong>第五轮＝前后端分层与接口互联（第 9 节，另见 <code>架构说明.md</code>）；第六轮＝写侧边界收口（§9.7）；第七轮＝目录整理 src/scripts/docs/tests（§9.8）</strong></p>
+</blockquote>
+<hr />
+<h2 id="0-exe"><a class="toclink" href="#0-exe">0. ⚠️ 先看这一条：这份源码比已发布的 exe 旧</a></h2>
+<p>拿到源码后我做了逐项比对，<strong>本源码树并不是生成已交付 exe（v1.6.7 ~ v1.7.9）的那份代码</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>本源码树</th>
+<th>已交付的 5 个 exe（v1.6.7 / v1.7.0 / v1.7.1 / v1.7.3 / v1.7.9）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cmdb_constants.py</code>（常量集中管理）</td>
+<td>❌ 无（<code>MemoryType</code> 等仍内联在 sim_gui.py）</td>
+<td>✅ 有</td>
+</tr>
+<tr>
+<td><code>gui_device_mixin / gui_dialogs_mixin / gui_helpers / gui_import_mixin / gui_tools_mixin</code></td>
+<td>❌ 无（GUI 仍是 280KB 单文件）</td>
+<td>✅ 有</td>
+</tr>
+<tr>
+<td><code>modbus_memory_mixin.py</code></td>
+<td>❌ 无</td>
+<td>✅ 有</td>
+</tr>
+<tr>
+<td><code>GlobalNetworkSniffer</code>（ARP/TCP/SYN 三类嗅探拆分、SYN 独立线程、startup_jitter 等）</td>
+<td>❌ 无，只有 <code>DHCPSnifferManager</code></td>
+<td>✅ 有（v1.7.x 引入）</td>
+</tr>
+<tr>
+<td><code>CMSmanager.py</code>（旧 CLI 入口）</td>
+<td>✅ 有，但<strong>全工程无人 import</strong>（死代码，任何 exe 里都没有）</td>
+<td>❌ 无</td>
+</tr>
+<tr>
+<td>界面标题带版本号</td>
+<td>❌ 原来没有（本次已补 <code>APP_VERSION</code>）</td>
+<td>✅ 有（"CM941Sim 设备管理器 v1.7.9"）</td>
+</tr>
+<tr>
+<td>用户手册版本</td>
+<td>v1.5 / 文档 v1.0（当时的《项目总结》写 v1.3，该文档已删）</td>
+<td>包内手册为 v1.1（软件 v1.6）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>含义</strong>：直接用这份源码打包，产物在功能上会<strong>退回</strong>到 v1.7.x 之前（没有 GlobalNetworkSniffer 那套嗅探优化）。<br />
+本次改动全部是"与版本无关的共性修复"，可以直接搬到 v1.7.9 对应的源码树上：</p>
+<table>
+<thead>
+<tr>
+<th>补丁</th>
+<th>目标文件（v1.7.9 树同名）</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>日志轮转 + 路径固定 + 退出刷盘 + UI 回调</td>
+<td><code>sim_logger.py</code></td>
+<td>文件结构基本一致，整文件替换即可</td>
+</tr>
+<tr>
+<td>续约退避 + 告警聚合</td>
+<td><code>CDHCPModbusServer.py</code> 的 <code>CDHCPClient._renew_loop</code> 一带</td>
+<td>新版把嗅探拆到了 <code>GlobalNetworkSniffer</code>，但 <code>_renew_loop</code> / <code>renew_lease</code> / <code>rebind_lease</code> 结构相同，按本文件的 <code>_renew_step</code> / <code>_renew_retry_interval</code> 移植</td>
+</tr>
+<tr>
+<td><code>safe_join</code> + 线程创建时机</td>
+<td><code>CDHCPModbusServer.py</code></td>
+<td>直接可用（v1.7.9 里 <code>cannot join thread before it is started</code> 报错 1159 次，就是这个问题）</td>
+</tr>
+<tr>
+<td>日志框限行 + 退出刷盘 + 标题版本</td>
+<td><code>sim_gui.py</code></td>
+<td>新版 GUI 已拆 mixin，改 <code>_init_logging</code> / <code>log</code> / <code>_on_close</code> 三处即可</td>
+</tr>
+<tr>
+<td><code>handler.py</code> finally-return</td>
+<td><code>handler.py</code></td>
+<td>直接可用</td>
+</tr>
+<tr>
+<td>spec 瘦身 + 版本资源</td>
+<td><code>scripts/CM941Sim.spec</code></td>
+<td>直接可用</td>
+</tr>
+<tr>
+<td>打包脚本去硬编码 + 版本化命名</td>
+<td><code>scripts/build_release.py</code> / <code>clean_build.py</code> / <code>scripts/tools/</code></td>
+<td>直接可用</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1"><a class="toclink" href="#1">1. 本次改了什么（按文件）</a></h2>
+<h3 id="11-sim_loggerpy-p0-1"><a class="toclink" href="#11-sim_loggerpy-p0-1">1.1 <code>sim_logger.py</code> —— P0-1 日志（改动最大）</a></h3>
+<table>
+<thead>
+<tr>
+<th>问题（原实现）</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>日志文件名是裸相对路径 <code>'cm941sim.log'</code>，写到<strong>进程当前工作目录</strong>；换启动方式就换地方（现场出现根目录 593MB + <code>_internal</code> 30MB 两份）</td>
+<td>固定写到 <code>get_log_dir()</code>：打包后=exe 所在目录，源码运行=模块所在目录（即工作守则 8.3 的"项目根目录"）；可用 <code>CM941SIM_LOG_CONSOLE</code> 之外不做环境依赖</td>
+</tr>
+<tr>
+<td>永不轮转、永不清理，实测 4 个月 593MB / 673 万行</td>
+<td>按大小轮转：<code>MAX_BYTES=20MB</code> × <code>BACKUP_COUNT=5</code>（<code>cm941sim.log</code> → <code>.1</code> … <code>.5</code>），总量硬上限 100MB</td>
+</tr>
+<tr>
+<td>进程退出时缓冲区（最多 <code>BUFFER_SIZE=100</code> 条）<strong>直接丢</strong></td>
+<td><code>atexit</code> 自动刷盘 + 显式 <code>shutdown()</code>；GUI 关闭与 <code>main()</code> 的 <code>finally</code> 都会调用</td>
+</tr>
+<tr>
+<td>GUI 与 DHCP 模块各写各的日志文件</td>
+<td>新增 <code>set_ui_sink()</code>：GUI 日志框作为回调订阅同一份数据源，<strong>只有一个写文件的地方</strong></td>
+</tr>
+<tr>
+<td>每次 <code>info</code> 都 <code>print()</code>（打包成控制台程序时既费 I/O 又是噪音）</td>
+<td><code>console_echo</code>：源码运行默认开、打包运行默认关（<code>CM941SIM_LOG_CONSOLE=1/0</code> 可覆盖）</td>
+</tr>
+<tr>
+<td>刷盘线程用 <code>threading.Event().wait(5)</code> 每轮新建 Event，无法优雅退出</td>
+<td>单个 <code>_stop_event</code>，<code>shutdown()</code> 可唤醒结束</td>
+</tr>
+</tbody>
+</table>
+<p>格式与级别前缀<strong>完全保持</strong>（工作守则 8.1/8.2）：<code>[YYYY-MM-DD HH:MM:SS] 内容</code> / <code>WARNING:</code> / <code>ERROR:</code>。</p>
+<h3 id="12-cdhcpmodbusserverpy-p0-2-p0-3-p2-1"><a class="toclink" href="#12-cdhcpmodbusserverpy-p0-2-p0-3-p2-1">1.2 <code>CDHCPModbusServer.py</code> —— P0-2 / P0-3 / P2-1</a></h3>
+<p><strong>P0-2 续约退避与告警聚合（本次收益最大）</strong></p>
+<p>原 <code>_renew_loop</code>：进入 T1 后每轮"发一次请求 + 打两行日志"，轮询间隔 <code>min(10, 剩余/20)</code>，加上 <code>_send_and_receive</code> 的 5s 等待，实际约 15~17 秒一轮，一直持续到 T2（T1→T2 长达 27 小时）。<br />
+现场日志里 <code>DHCP T1续约触发</code> <strong>1,684,405</strong> 条 + <code>DHCP T1续约失败</code> <strong>1,371,447</strong> 条就是这么来的。</p>
+<p>现在：<br />
+- 未到 T1 不发包，按事件时间轮询；<br />
+- 失败后<strong>指数退避</strong>：<code>_renew_retry_interval()</code> = <code>max(5s × 2^(n-1), 距下一节点剩余/8)</code>，上限 1 小时（<code>RENEW_RETRY_MAX_S</code>）；<br />
+- 日志只在<strong>首次触发 / 首次失败 / 每 5 分钟汇总 / 成功恢复</strong>时输出；<br />
+- T2 阶段同样退避；租约到期才重新走 DORA；<br />
+- 补齐 <code>_ensure_lease_timers()</code>：服务器未给 T1/T2（Option 58/59）时按 RFC 2131 的 50%/87.5% 兜底，避免与 <code>None</code> 比较抛异常。</p>
+<p><strong>P0-3 无服务器时的 DISCOVER 退避</strong><br />
+<code>_request_loop</code> 原来固定每 10s 广播一次（上千台设备=上百包/秒）。现在 10s→20s→…→300s 退避，且只在"首次失败 / 每 10 次失败"记一行。</p>
+<p><strong>P2-1 线程 join 竞态（现场 1159 次报错）</strong><br />
+- 新增 <code>safe_join()</code>：<code>ident is None</code>（从未 start）时直接跳过，不再抛 <code>RuntimeError: cannot join thread before it is started</code>；<br />
+- 续约线程改为在 <code>start()</code> 里<strong>创建一次</strong>、常驻到 <code>stop()</code>，不再由 <code>_request_loop</code> 反复创建（这正是竞态根源）；<br />
+- <code>CDHCPModbusServer.start/stop</code>：<code>monitor_thread</code> 原来是个局部变量，无法回收，现在存 <code>self.monitor_thread</code> 并在 <code>stop()</code> 里 <code>safe_join</code>；<br />
+- <code>__init__</code> 补齐 <code>arp_thread</code> / <code>monitor_thread</code> 初始值，避免停止路径访问未定义属性。</p>
+<h3 id="13-sim_guipy"><a class="toclink" href="#13-sim_guipy">1.3 <code>sim_gui.py</code></a></h3>
+<ul>
+<li>新增 <code>APP_VERSION = "1.7.9"</code> + 模块文档字符串带版本，标题栏显示 <code>CM941Sim 设备管理器 v1.7.9</code>（<strong>版本号唯一来源</strong>，spec 与打包脚本都读它）；</li>
+<li><code>log()</code> 不再自己 <code>open(...,'a')</code>（原来<strong>每行日志一次 open/close</strong>），统一转交 <code>sim_logger</code>；</li>
+<li><code>_append_log_text()</code>：日志框超过 <code>LOG_TEXT_MAX_LINES=2000</code> 行从头部丢弃，长时间运行不再无上限吃内存；</li>
+<li><code>_on_close()</code> / <code>main()</code>：停全局计时器 + <code>logger.shutdown()</code> 刷盘；</li>
+<li>两处 <code>print(异常)</code> 改成 <code>logger.error</code>（窗口模式下 print 无处可看）。</li>
+</ul>
+<h3 id="14-handlerpy"><a class="toclink" href="#14-handlerpy">1.4 <code>handler.py</code></a></h3>
+<p><code>readholdreg_03</code> / <code>redinputreg_04</code> / <code>bytestobit</code> 三处 <code>try/finally: return</code> 去掉——异常路径下 <code>respdata</code>/<code>ret</code> 可能未定义，会抛 <code>UnboundLocalError</code> 把真正的异常掩盖掉（Python 也对这三处报 <code>SyntaxWarning</code>）。正常路径返回值不变（测试已覆盖）。</p>
+<h3 id="15-global_timerpy"><a class="toclink" href="#15-global_timerpy">1.5 <code>global_timer.py</code></a></h3>
+<p><code>stop()</code> 的 <code>join</code> 加 <code>ident is not None</code> 守卫，同类竞态一并消除。</p>
+<h3 id="16-scriptscm941simspec"><a class="toclink" href="#16-scriptscm941simspec">1.6 <code>scripts/CM941Sim.spec</code>（打包）</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>原来</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖裁剪</td>
+<td><code>excludes=[]</code>（把 scapy 画图链带进来的 numpy 41MB、重复 libopenblas 36MB、matplotlib 11MB、PIL/tornado/jinja2/pyreadline3/psutil 全打进发布包）</td>
+<td>16 项 <code>EXCLUDES</code>（应用代码经字节码核对均未引用，<code>scapy.libs.matplot</code> 对 matplotlib 有 <code>ImportError</code> 兜底）</td>
+</tr>
+<tr>
+<td>参考资料</td>
+<td><code>datas=[('xml文件信息','xml文件信息')]</code> 整目录打包 → 现场出现 75MB 的 <code>NTEST_1.2.3.exe</code> 被塞进 <code>_internal</code></td>
+<td>只打包 <code>xml文件信息/附件2-XML文件示例</code>（文件对话框的 <code>initialdir</code> 仍是 <code>xml文件信息</code>，目录会正常存在）</td>
+</tr>
+<tr>
+<td>版本资源</td>
+<td><code>version='version_info.txt'</code>，而该文件<strong>在本目录并不存在</strong>（打包会直接失败）</td>
+<td>从 <code>sim_gui.py</code> 的 <code>APP_VERSION</code> 现场生成 <code>VSVersionInfo</code>，exe 属性里公司名/产品名/文件版本齐全</td>
+</tr>
+<tr>
+<td>控制台</td>
+<td><code>console=True</code>（GUI 工具还带黑窗口刷日志）</td>
+<td><code>console=False</code>；需要控制台调试时改回 <code>True</code> 并设 <code>CM941SIM_LOG_CONSOLE=1</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="17-dcm941sim"><a class="toclink" href="#17-dcm941sim">1.7 构建/发布脚本（原来路径写死 <code>D:\测试\CM941Sim</code>）</a></h3>
+<ul>
+<li><code>build_release.py</code> + <code>build_release.bat</code>：<strong>一键</strong> 清理 → PyInstaller → 按内嵌版本号重命名 exe → 打印体积与自检提示；</li>
+<li><code>clean_build.py</code>：改为相对路径并暴露 <code>clean()</code> 供上面复用；</li>
+<li><code>copy_manual.py</code>：相对路径 + 失败提示（正常情况下 spec 已自动带上手册）；<code>copy_to_dist.py</code> 变为它的兼容入口；</li>
+<li><code>trim_manual.py</code>：默认只预览、<code>--apply</code> 才写入且先备份 <code>.bak</code>（原来输入输出同一路径、原地覆盖）；</li>
+<li><code>requirements.txt</code>：区分运行依赖（scapy）、打包依赖（pyinstaller/pillow）、文档依赖（markdown）；</li>
+<li><code>tools/exe_version_rename.py</code> + <code>tools/rename_exe_version.bat</code>：从 exe 归档里读版本号并规范命名。<strong>只保留本目录这一份</strong>——交付目录根部曾放同名副本供改名散落 exe 用，该工作已完成，副本已删除以免版本漂移。</li>
+</ul>
+<h3 id="18-teststest_optimizationspy"><a class="toclink" href="#18-teststest_optimizationspy">1.8 <code>tests/test_optimizations.py</code>（新增）</a></h3>
+<p>离线回归测试，31 项全通过，覆盖：日志轮转/路径/UI 回调/退出刷盘/格式、退避间隔与日志量对比、退避后状态复位、<code>safe_join</code>、线程生命周期、GUI 导入与日志转发、handler 正常+异常路径、<code>SyntaxWarning</code> 检查。<strong>不需要 scapy、不需要管理员权限、不会污染工程里的 <code>cm941sim.log</code></strong>（测试内部把日志重定向到临时目录）。</p>
+<hr />
+<h2 id="2"><a class="toclink" href="#2">2. 实测效果</a></h2>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>改前</th>
+<th>改后</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T1→T2 窗口内每设备续约发包次数</td>
+<td>≈6480 次</td>
+<td><strong>27 次</strong></td>
+<td><code>test_optimizations.py</code> 模拟 259200s 租约全程失败</td>
+</tr>
+<tr>
+<td>同窗口内每设备日志行数</td>
+<td>≈12960 行</td>
+<td><strong>28 行</strong></td>
+<td>同上（1 行触发 + 1 行首次失败 + 每 5 分钟汇总）</td>
+</tr>
+<tr>
+<td>日志单文件大小</td>
+<td>无上限（实测 593MB）</td>
+<td>20MB × 5 = 100MB 上限</td>
+<td>轮转测试</td>
+</tr>
+<tr>
+<td>退出时缓冲日志</td>
+<td>最多丢 100 条</td>
+<td>落盘</td>
+<td><code>shutdown()</code> 测试</td>
+</tr>
+<tr>
+<td><code>cannot join thread before it is started</code></td>
+<td>现场累计 1159 次</td>
+<td>结构上不再可能</td>
+<td><code>safe_join</code> + 线程创建时机调整</td>
+</tr>
+<tr>
+<td>打包体积</td>
+<td><code>_internal</code> 227MB（含 75MB 参考资料 + 72MB numpy/libopenblas）</td>
+<td>预期 ~100MB（<strong>需在装有 PyInstaller 的机器上实测</strong>）</td>
+<td>spec excludes + datas 收窄</td>
+</tr>
+<tr>
+<td>exe 命名</td>
+<td><code>CMDBServerNEW4.exe</code>（看不出版本）</td>
+<td><code>CMDBServer_v1.7.9.exe</code>（文件名/标题/exe 属性三处一致）</td>
+<td><code>build_release.py</code></td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>说明：本机没装 scapy / PyInstaller，所以"打包体积"和"真机收发"两项只能给出结论性预期，需要在构建机上跑 <code>python build_release.py</code> 后按第 3 节清单回归。</p>
+</blockquote>
+<hr />
+<h2 id="3"><a class="toclink" href="#3">3. 怎么验证</a></h2>
+<pre><code class="language-bat">:: 1) 离线回归（本机即可，无需 scapy）—— 在项目根目录下执行
+python tests\test_optimizations.py   应该输出：通过 254，失败 0
+
+:: 2) 打包（需要 scapy + pyinstaller + pillow）
+python scripts\build_release.py
+::   产物 dist\CM941Sim\CMDBServer_v1.7.9.exe + _internal\
+::   自检：双击 exe 应能出界面；exe 同目录会生成 cm941sim.log
+</code></pre>
+<p>真机回归清单（改完必测）：</p>
+<ol>
+<li>静态 IP：模式1 建 1 台 → 启动 → 客户端读 4 类内存正常，停止后端口释放；</li>
+<li>DHCP：模式3（<code>xml文件信息/附件2-XML文件示例/SAMPLE-*.xml</code>）建 3 台 → 启动 → 拿到 IP、ping 通、TCP 连上、地址映射正确；</li>
+<li>续约：GUI 里设"极短租约时间"→ 观察续约/重新绑定/过期恢复，<strong>确认日志不刷屏、间隔越来越大</strong>；</li>
+<li>无 DHCP 服务器场景：断网后看日志每秒行数是否下降、恢复服务器后能否自动拿回 IP；</li>
+<li><strong>excludes 专项回归</strong>（新增风险点）：DHCP 收发、静态设备收发、XML 导入导出、帮助菜单打开用户手册、图标是否正常——一旦某个 scapy 功能报 <code>ImportError</code>，把对应库从 <code>CM941Sim.spec</code> 的 <code>EXCLUDES</code> 里移回；</li>
+<li>日志：跑 1 小时确认大小受控、<code>cm941sim.log.1</code> 开始出现、GUI 日志框不会越滚越卡。</li>
+</ol>
+<hr />
+<h2 id="4"><a class="toclink" href="#4">4. 没做的 / 需要你决定</a></h2>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>状态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本号取值</td>
+<td><strong>待确认</strong></td>
+<td>本次按当前交付线填 <code>1.7.9</code>（<code>sim_gui.py</code> 的 <code>APP_VERSION</code>）。若这份树要作为 <code>1.7.10</code> 发布或与同事的 v1.7.9 源码树合并，改这一处 + 重新打包即可（标题、exe 属性、文件名会一起变）</td>
+</tr>
+<tr>
+<td>与 v1.7.9 源码树合并</td>
+<td>建议做</td>
+<td>见第 0 节的补丁对照表，否则本次优化只作用于较旧的代码基线</td>
+</tr>
+<tr>
+<td>设备列表持久化（P2-3）</td>
+<td>未做</td>
+<td>属于新功能（退出保存 <code>devices.json</code> + 启动恢复），需产品确认要不要</td>
+</tr>
+<tr>
+<td>静态 IP 设备 <code>selectors</code> 化（P2-4）</td>
+<td>未做</td>
+<td>大改动，收益取决于单机设备规模，建议压测后再决定</td>
+</tr>
+<tr>
+<td><code>SLOW sniff_callback</code> 告警统计化（P1-1）</td>
+<td>不适用</td>
+<td>本源码树里没有 GlobalNetworkSniffer 及其 SLOW 告警（属 v1.7.x），合并到新树时再处理</td>
+</tr>
+<tr>
+<td><code>CMSmanager.py</code> 死代码</td>
+<td>已删除</td>
+<td>全工程无人 import（也不在任何已发布 exe 里），确认无用后连同归档目录一并删除</td>
+</tr>
+<tr>
+<td><code>用户手册.html</code> 内容</td>
+<td>未改</td>
+<td>仍是 v1.5/v1.6 口径；本次只保证它能被正确打包与打开。手册正文更新需要人工按外层 <code>使用说明.md</code> 第 12 章差异清单改</td>
+</tr>
+<tr>
+<td>工程里 1.4MB 旧 <code>cm941sim.log</code></td>
+<td>已删除</td>
+<td>已确认只含历史运行记录；新的轮转策略会让它自然被归档成 <code>.1</code>…<code>.5</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5"><a class="toclink" href="#5">5. 与《工作守则》的一致性</a></h2>
+<ul>
+<li><strong>8.1 日志级别</strong>：INFO/WARNING/ERROR 语义与触发点未变，只是把"重复刷屏"改成了"首次 + 汇总"；</li>
+<li><strong>8.2 日志格式</strong>：<code>[YYYY-MM-DD HH:MM:SS] 操作内容</code>（含 <code>WARNING:</code>/<code>ERROR:</code> 前缀）逐字保持，测试有断言；</li>
+<li><strong>8.3 日志存储</strong>：仍是"GUI 日志框 + 文件"双日志，文件仍在项目根目录（打包后即 exe 目录），编码 UTF-8；</li>
+<li><strong>8.4 日志操作</strong>：清空/导出按钮行为不变；新增 <code>set_level()</code> / <code>CM941SIM_LOG_LEVEL</code> 只是让 DEBUG 级详细日志"可选打开"，默认仍是 INFO，不影响守则要求的记录内容；</li>
+<li><strong>11.x Modbus 协议</strong>：新增的统一分帧与异常码完全按 Modbus 规范（见第 6 节），不改变正常请求/响应的字节；</li>
+<li><strong>14.2 TCP 连接上限</strong>：静态 IP 与 DHCP 两类设备都明确为 4 路，连接满时静默拒绝、不记日志（原来只有 DHCP 侧按此实现，静态侧虽然也是 4 但常量写在函数里，现已提为类常量并加测试）；</li>
+<li><strong>14.3 线程安全</strong>：新增的 <code>safe_join</code>、<code>_buffer_lock</code>/<code>_file_lock</code>、分帧器（每连接一个实例）、退避状态字典均为线程内局部或有锁保护，未引入新的跨线程共享可变状态；</li>
+<li><strong>14.4 错误处理</strong>：所有网络操作都捕获异常；连接处理循环不再因为一个畸形报文就让线程带 traceback 退出。</li>
+</ul>
+<hr />
+<h2 id="6-modbus-tcp"><a class="toclink" href="#6-modbus-tcp">6. 第二轮优化：Modbus TCP 健壮性与资源回收</a></h2>
+<p>这一轮的触发点是"用主站/网关来测"的实际场景：半包、粘包、异常码、以及反复启停设备后的资源泄漏。</p>
+<h3 id="61-modbus_framingpy"><a class="toclink" href="#61-modbus_framingpy">6.1 新增 <code>modbus_framing.py</code>（两条链路共用）</a></h3>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>半包 / 粘包 / 一次多帧</td>
+<td><code>ModbusTcpFramer.feed()</code>，<strong>每个连接一个实例</strong>，按 MBAP 长度字段切帧</td>
+</tr>
+<tr>
+<td>畸形流恢复</td>
+<td>长度字段非法或协议ID≠0 时逐字节重新同步（前面混入垃圾字节后，后面的正常请求仍能被识别）</td>
+</tr>
+<tr>
+<td>内存保护</td>
+<td>未成帧缓存超过 <code>MAX_BUFFER_BYTES=4096</code> 整体丢弃并计数（正常不可能超）</td>
+</tr>
+<tr>
+<td>规范异常码</td>
+<td><code>validate_request()</code>：0x01 非法功能码、0x03 非法数据值（含 Modbus 规范数量上限：读位 2000 / 读寄存器 125 / 写位 1968 / 写寄存器 123、FC5 只接受 0xFF00/0x0000、FC15/16 字节数校验）；地址非法由各服务器判 <code>None</code> → 0x02；内部异常 → 0x04</td>
+</tr>
+<tr>
+<td>统一入口</td>
+<td><code>process_frames(framer, data, dispatch)</code> → 响应字节列表（顺序与请求一致）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="62-cmodbusserverip"><a class="toclink" href="#62-cmodbusserverip">6.2 <code>CModbusServer</code>（静态IP设备）修的真实缺陷</a></h3>
+<p>原来 <code>socketrecv()</code> 里：</p>
+<pre><code class="language-python">while recvdata != None and recvdata != b'':
+    buflen = struct.unpack('&gt;H', recvdata[4:6])[0]
+    respkg += self._reqhandle(bufdata)      # 半包时 _reqhandle 返回 None → TypeError
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>缺陷</th>
+<th>后果</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>半包时 <code>bytes + None</code></td>
+<td><strong>连接线程当场崩掉</strong>（<code>TypeError</code>），客户端从此收不到响应</td>
+<td>分帧缓存，拼齐后再处理</td>
+</tr>
+<tr>
+<td><code>__unhandlebuffer__</code> 整台服务器共用</td>
+<td>多客户端互相串包；一旦写入永不被消费 → 连接永久失效</td>
+<td>每连接独立 framer</td>
+</tr>
+<tr>
+<td><code>recvdata[7]</code>/<code>recvdata[4:6]</code> 无长度检查</td>
+<td>畸形报文 → <code>IndexError</code>/<code>struct.error</code>，线程带 traceback 死掉</td>
+<td>全部走分帧器，循环内捕获异常</td>
+</tr>
+<tr>
+<td>不支持的功能码 <code>return None</code></td>
+<td>客户端一直等到超时（和"设备没响应"无法区分）</td>
+<td>明确回 <code>0x81 0x01</code></td>
+</tr>
+<tr>
+<td>数量越界（如读 200 个寄存器）</td>
+<td>静默截断返回</td>
+<td>回 <code>0x83 0x03</code></td>
+</tr>
+<tr>
+<td><code>stop()</code> 只置标志位</td>
+<td>accept 仍阻塞、监听端口<strong>不释放</strong>（要等下个客户端连进来才关），recv 线程永久阻塞；停止设备后立刻用同 IP:端口重启会失败</td>
+<td>主动关闭监听+所有客户端 socket（唤醒阻塞的 accept/recv）、回收 accept 线程，stop 后端口立即可复用</td>
+</tr>
+<tr>
+<td><code>bind</code> 失败只把 socket 置 None</td>
+<td>设备"启动成功"但根本没监听，现场查不出原因</td>
+<td>记录 ERROR（端口占用/IP 不属于本机）并保持"未启动"</td>
+</tr>
+<tr>
+<td><code>__initmem__</code> 用 <code>struct.pack</code>（bytes）</td>
+<td>写寄存器 <code>buffer[a:b]=v</code> → <strong>TypeError</strong>，写请求无响应（GUI 路径恰好会用 bytearray 覆盖，所以只在部分路径暴露）</td>
+<td>改为 <code>bytearray</code></td>
+</tr>
+<tr>
+<td>每连接线程非 daemon</td>
+<td>进程退出可能被阻塞</td>
+<td>daemon=True</td>
+</tr>
+<tr>
+<td><code>MAX_CONNECTIONS</code> 写在函数内部</td>
+<td>与工作守则 14.2 的对应关系不明显</td>
+<td>提为类常量并加测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="63-scapytcpconnectiondhcp"><a class="toclink" href="#63-scapytcpconnectiondhcp">6.3 <code>ScapyTCPConnection</code>（DHCP设备）修的真实缺陷</a></h3>
+<table>
+<thead>
+<tr>
+<th>缺陷</th>
+<th>后果</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一次 payload 当单帧</td>
+<td>多帧只处理第一帧（第二个请求无人应答）、分片请求 <code>len&lt;8</code> 直接丢弃</td>
+<td>同一分帧器 + <code>process_frames</code></td>
+</tr>
+<tr>
+<td>无法处理时<strong>原样 echo</strong> 回客户端</td>
+<td>半包/垃圾数据被当成响应发回去，主站会拿到"看似合法"的错数据</td>
+<td>只回 ACK，不回显</td>
+</tr>
+<tr>
+<td>任何失败都回 <code>0x02</code></td>
+<td>非法功能码也报"非法地址"，测试结论会被误导</td>
+<td>0x01/0x02/0x03 按规范区分</td>
+</tr>
+<tr>
+<td>全零包直接 <code>return</code>（连 ACK 都不发）</td>
+<td>客户端会重传</td>
+<td>回 ACK</td>
+</tr>
+</tbody>
+</table>
+<h3 id="64-dhcp-npcap"><a class="toclink" href="#64-dhcp-npcap">6.4 DHCP 设备嗅探线程与 Npcap 句柄泄漏</a></h3>
+<p><code>_arp_responder_loop</code> / <code>_tcp_sniff_loop</code> 原来是 <code>sniff(..., store=0)</code> 一次阻塞到底，只在回调里看 <code>is_running</code>：</p>
+<ul>
+<li><strong>线程永不退出</strong>，每台设备每启动一次就多 2 个线程 + 2 个 pcap 句柄；</li>
+<li>IP 变化（续约/重新绑定换了地址）时只清空连接表，旧 IP 的嗅探线程继续用旧地址应答 → 设备会同时响应新旧两个 IP，且线程/句柄持续堆积。</li>
+</ul>
+<p>现场日志里的 <code>ERROR: 全局sendp发送失败: Error opening adapter: 系统资源不足，无法完成请求的服务</code>、<code>Error opening adapter: 句柄无效</code> 与这类泄漏吻合。</p>
+<p>现在：<code>_sniff_stop</code> 事件 + <code>sniff(timeout=1, stop_filter=...)</code> 让循环可退出，<code>_stop_sniffers()</code> 置位并 <code>safe_join</code>；<code>_monitor_dhcp</code> 在 IP 变化/丢失时先停旧嗅探，<code>_stop_modbus_server()</code> 也会停。</p>
+<h3 id="65"><a class="toclink" href="#65">6.5 新增测试（第二轮，全部离线）</a></h3>
+<ul>
+<li><strong>纯字节层</strong>：半包/粘包/非法长度重同步/缓存上限/ProtoID≠0/异常码判定/数量与字节数校验；</li>
+<li><strong>真实 socket 端到端</strong>（<code>127.0.0.1</code> 随机端口，无需管理员）：FC3 读取、半包、粘包、非法功能码、地址越界、数量越界、垃圾数据后连接仍可用、FC6 写后读回、4 路连接上限与第 5 路静默拒绝、<code>stop()</code> 断开既有连接+立即释放端口+可再次 <code>start()</code>、端口被占用时报错；</li>
+<li><strong>scapy 连接</strong>：用假包对象验证半包只回 ACK（不回显）、粘包多响应、0xC5/0x84/0x83 异常码；</li>
+<li><strong>嗅探线程回收</strong>：模拟 <code>sniff</code> 验证停止事件能让 ARP/TCP 线程及时退出并清理引用；</li>
+<li><strong>日志分级</strong>：DEBUG 默认关闭、<code>set_level</code> 生效、非法级别被拒。</li>
+</ul>
+<h3 id="66"><a class="toclink" href="#66">6.6 未做（第二轮范围外）</a></h3>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sendp</code> 失败统计与句柄自愈（P2-2 的完整版）</td>
+<td>本轮先解决了"句柄泄漏"这个根因；发送失败计数 + 自动重建句柄仍建议后续补上（需要真机复现）</td>
+</tr>
+<tr>
+<td>设备列表持久化（P2-3）</td>
+<td>属新功能，需要先定 UX（退出保存/启动恢复的提示方式）</td>
+</tr>
+<tr>
+<td>静态设备 <code>selectors</code> 化（P2-4）</td>
+<td>大改动，建议先按实际设备规模压测再决定</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="7"><a class="toclink" href="#7">7. 第三轮优化：设备清单持久化 + 发包失败自愈</a></h2>
+<h3 id="71-p2-3"><a class="toclink" href="#71-p2-3">7.1 设备清单持久化（P2-3，新增功能）</a></h3>
+<p><strong>问题</strong>：设备列表只存在内存里，程序一关就没了。做长测（几十上百台设备、每台还单独配寄存器）时，每次重启都要"导出 XML → 手工导入"绕一圈，或者重新批量创建。</p>
+<p><strong>实现</strong>：新增 <code>device_store.py</code>（纯数据模块，不 import tkinter，便于测试）+ GUI 接线。</p>
+<table>
+<thead>
+<tr>
+<th>行为</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>退出自动保存</td>
+<td><code>_on_close()</code> 里保存到 <code>devices.json</code>（与日志同目录：打包后=exe 目录）</td>
+</tr>
+<tr>
+<td>启动可选恢复</td>
+<td>发现上次的清单时弹窗询问"是否恢复"（<strong>不自动恢复</strong>，避免影响本次操作）；菜单也可手动"恢复上次的设备配置"</td>
+</tr>
+<tr>
+<td>手动保存</td>
+<td>菜单"文件 → 保存当前设备配置"</td>
+</tr>
+<tr>
+<td>保存内容</td>
+<td>设备类型/名称/IP/端口/MAC/接口/租约/续约模式/响应延迟/子网掩码、内存配置、<strong>寄存器内存当前值（base64）</strong>、单寄存器配置、地址映射、XML 配置</td>
+</tr>
+<tr>
+<td>不保存</td>
+<td>运行态：设备状态（恢复后一律"未启动"）、DHCP 拿到的 IP（下次重新分配）</td>
+</tr>
+<tr>
+<td>冲突处理</td>
+<td>同 ID、静态设备同 IP:端口、DHCP 同 MAC/设备名 的记录跳过并记日志，一条坏记录不影响其余设备</td>
+</tr>
+<tr>
+<td>文件安全</td>
+<td>原子写（先 <code>.tmp</code> 再替换），替换前把旧文件留一份 <code>.bak</code>；损坏/schema 不符/缺字段都能容错，只告警不崩</td>
+</tr>
+</tbody>
+</table>
+<p><strong>顺带修的真 bug</strong>：单独配置的寄存器（fixed / no_change）原来只在用户点"设置选中寄存器"时同步到服务器实例，<strong>设备停止后重启就丢了</strong>（<code>_apply_change_modes</code> 只恢复全局变化模式）。现在新增 <code>_restore_register_configs()</code>，每次启动后统一重放一遍——这对"恢复出来的设备"和"手动启停的设备"都生效。</p>
+<h3 id="72-p2-2"><a class="toclink" href="#72-p2-2">7.2 发包失败统计与自愈（P2-2）</a></h3>
+<p>现场日志里的三条错误（<code>malloc: Not enough space</code>、<code>Error opening adapter: 系统资源不足</code>、<code>Error opening adapter: 句柄无效</code>）说明发包链路偶尔会坏掉，而坏掉之后设备就是"哑"的，只能重启程序。</p>
+<p>现在所有 <code>sendp</code> 都走 <code>safe_sendp()</code>：</p>
+<ul>
+<li><strong>统计</strong>：累计成功/失败/连续失败/自愈次数/最近错误，<code>get_send_stats()</code> 可查；</li>
+<li><strong>日志聚合</strong>：只在"首次失败"、"每 5 分钟汇总"、"恢复正常"时记录，不会因为偶发错误刷屏；</li>
+<li><strong>自愈</strong>：连续失败达到 5 次时，尝试清掉 scapy 缓存的<strong>发送</strong> socket（只动 <code>conf.L2socket</code>，不碰嗅探用的 <code>L2listen</code>，避免影响正在抓包的线程），下次发包会重新打开网卡句柄；清不掉时给出明确建议（检查 Npcap / 重启程序）。</li>
+</ul>
+<blockquote>
+<p>说明：自愈逻辑依赖 scapy 内部缓存结构，代码里做了充分防御（结构不认识就跳过并返回 False），真机效果需要在构建机上验证。</p>
+</blockquote>
+<h3 id="73"><a class="toclink" href="#73">7.3 本轮新增测试</a></h3>
+<ul>
+<li><strong>持久化</strong>：保存/读取往返（含 base64 内存、整型 key 还原）、<code>.bak</code> 备份内容、损坏文件容错、缺字段记录跳过、GUI 恢复路径（用桩替掉 Treeview）——恢复后设备数/状态/内存/单寄存器配置/DHCP MAC 全部核对，重复恢复与 IP:端口冲突都能正确跳过；</li>
+<li><strong>发包自愈</strong>：成功不写日志、首次失败记一条 ERROR、连续失败只在阈值处自愈且不刷屏、恢复记一条 INFO、句柄重建函数对不可识别结构安全返回、对正常结构能清空并关闭 socket。</li>
+</ul>
+<hr />
+<h2 id="8-tcp-gui"><a class="toclink" href="#8-tcp-gui">8. 第四轮优化：TCP 重传保护 + GUI 线程安全 + 工程整理</a></h2>
+<h3 id="81-dhcp-tcp"><a class="toclink" href="#81-dhcp-tcp">8.1 DHCP 设备 TCP 层的重传/乱序保护</a></h3>
+<p><code>ScapyTCPConnection.handle_data()</code> 原来是"收到带 payload 的段就处理"，没有校验 TCP 序号：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>原来的后果</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>客户端<strong>重传</strong>同一段（响应丢了/超时重发很常见）</td>
+<td>请求被<strong>再执行一遍</strong>：写请求做两次、读请求重复应答</td>
+<td>用 <code>expected_seq</code> 识别，重传段只回 ACK（累计确认），不重复执行</td>
+</tr>
+<tr>
+<td>数据段<strong>乱序</strong>到达（后一段先到）</td>
+<td>错误位置的数据被喂给分帧器，当成"半个请求"拼进去，之后整个连接的数据流都错位</td>
+<td>丢弃乱序段并回 ACK 指向期望序号，等对端重传缺口；补齐后正常响应</td>
+</tr>
+<tr>
+<td>纯 ACK（无 payload）</td>
+<td>走一遍处理流程后回 ACK</td>
+<td>直接回 ACK，不推进序号</td>
+</tr>
+</tbody>
+</table>
+<p><code>expected_seq</code> 由 <code>handle_syn()</code> 按 <code>SYN.seq + 1</code> 初始化；同步/兼容直接调用 <code>handle_data</code> 的场景会自动以首段为基准。</p>
+<h3 id="82-gui-tk"><a class="toclink" href="#82-gui-tk">8.2 GUI 状态刷新线程不再跨线程调用 Tk</a></h3>
+<p><code>_start_status_update()</code> 的定时线程原来直接调用 <code>self.root.winfo_exists()</code>（<strong>非主线程操作 Tk</strong>，Tcl/Tk 的经典禁忌），而且窗口销毁后还会继续调用，抛出的 TclError 变成线程里的 traceback。</p>
+<p>现在线程只负责定时（<code>Event.wait(5)</code>），Tk 调用一律经 <code>root.after(0, ...)</code> 排队到主线程；退出时 <code>_on_close()</code> 置位停止事件，线程优雅结束。</p>
+<blockquote>
+<p>顺带审计了其它工作线程：批量启动/停止/删除（<code>batch_worker</code>）与日志回显都已经是"工作线程只干活、UI 更新走 <code>root.after</code>"，没有发现问题；寄存器查看的刷新只由按钮触发（主线程）。</p>
+</blockquote>
+<h3 id="83"><a class="toclink" href="#83">8.3 工程整理</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CMSmanager.py</code></td>
+<td>最早的命令行入口，全工程无人 import（已发布 exe 的模块清单里也没有）。曾移到 <code>attic/</code> 归档，后续确认无用已连同归档目录删除</td>
+</tr>
+<tr>
+<td>用户手册</td>
+<td>旧手册还是 v1.5/v1.6 口径。现按本目录源码的实际行为重写为 <strong>v2.0</strong>：<code>用户手册.md</code>（源）+ <code>用户手册.html</code>（程序"帮助"菜单打开、spec 打包进发布包）。v1.5 旧版手册与同期的《DHCP优化修改说明》《项目总结》确认已被取代，已删除</td>
+</tr>
+<tr>
+<td><code>_internal\用户手册.html</code></td>
+<td>由 <code>CM941Sim.spec</code> 的 datas 自动带上新版，重新打包即为最新</td>
+</tr>
+</tbody>
+</table>
+<h3 id="84"><a class="toclink" href="#84">8.4 本轮新增测试</a></h3>
+<ul>
+<li><strong>重传/乱序</strong>：重传段不重复执行且 ACK 指向期望序号；乱序段被丢弃、缺口补齐后正常响应；纯 ACK 不推进序号；顺序到达两段仍能拼接（回归）；</li>
+<li>累计测试数 <strong>125 项</strong>。</li>
+</ul>
+<hr />
+<h2 id="9"><a class="toclink" href="#9">9. 第五轮优化：前后端分层与接口互联</a></h2>
+<blockquote>
+<p>完整说明见 <code>架构说明.md</code>（分层图、职责边界、接口契约、用法、复用清单、下一步）。</p>
+</blockquote>
+<h3 id="91-core-import-tkinter"><a class="toclink" href="#91-core-import-tkinter">9.1 新增后端 core/（不 import tkinter，可独立运行）</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>core/models.py</code></td>
+<td>领域模型（DeviceInfo / DeviceStatus / DeviceType / MemoryType），前后端共用一份定义</td>
+</tr>
+<tr>
+<td><code>core/events.py</code></td>
+<td>事件总线（device_added / device_state_changed / device_removed / devices_saved / devices_restored / memory_changed），线程安全、回调隔离</td>
+</tr>
+<tr>
+<td><code>core/memory_service.py</code></td>
+<td>内存初始化、XML 内存计算与 DATA 填充、变化模式、单寄存器配置、地址映射维护</td>
+</tr>
+<tr>
+<td><code>core/network_service.py</code></td>
+<td>网卡 IP 增删（netsh）</td>
+</tr>
+<tr>
+<td><code>core/xml_service.py</code></td>
+<td>NIICA XML 结构互转</td>
+</tr>
+<tr>
+<td><code>core/device_manager.py</code></td>
+<td>设备登记表、生命周期、状态计算、持久化调度</td>
+</tr>
+<tr>
+<td><code>core/api.py</code></td>
+<td><strong>BackendAPI 统一门面</strong>（前端唯一入口）</td>
+</tr>
+<tr>
+<td><code>core/rpc.py</code></td>
+<td><strong>传输层接口契约</strong>：26 个方法的注册表 + 分发 + 契约描述</td>
+</tr>
+</tbody>
+</table>
+<p>加上 <code>adapters/http_api.py</code>（stdlib <code>http.server</code>：<code>POST /rpc</code>、<code>GET /contract</code>、<code>GET /health</code>），<br />
+后端已可<strong>无界面独立运行</strong>：<code>set PYTHONPATH=src</code> 后 <code>python -m adapters.http_api --port 8788</code>。</p>
+<h3 id="92-sim_guipy-6198-4549"><a class="toclink" href="#92-sim_guipy-6198-4549">9.2 前端去耦合（sim_gui.py 6198 → 4549 行）</a></h3>
+<ul>
+<li>领域模型改为 <code>from core.models import ...</code>；</li>
+<li>构造 <code>BackendAPI</code>、注入网卡名提供者、订阅状态/增删事件（去抖 200ms 刷新界面）；</li>
+<li>14 个内存方法 + 2 个网卡方法 + 3 个 XML 方法 + 4 个设备生命周期方法改为<strong>一行委托</strong>（签名不变，调用点无需改动）；</li>
+<li><code>refresh_status</code> 只留界面部分，状态计算移到 <code>DeviceManager.update_device_status/refresh_statuses</code>；</li>
+<li>持久化改调后端；设备登记表写入（创建/删除/清空）全部走 <code>backend.devices.add/remove/clear</code>。</li>
+</ul>
+<p><strong>结果</strong>：GUI 里 <code>device.server_instance = ...</code> 赋值点 <strong>0</strong>、<code>self.devices[...] = ...</code> 写入点 <strong>0</strong>。</p>
+<h3 id="93"><a class="toclink" href="#93">9.3 顺带修掉的一处真实重复/不一致</a></h3>
+<p>GUI 原有 4 个方法各自实现"启动/停止设备"，其中两条路径构造的 DHCP 内存配置<strong>不同</strong>：<br />
+单台/批量按钮那条带地址映射（<code>coils_map</code> 等），批量操作对话框走的那条没带 →<br />
+同一个 XML 设备从不同入口启动会得到不同的 Modbus 地址映射。现在统一由后端处理，<br />
+并按"数量 + 初值 + 地址映射"的完整版构造，隐患消除。</p>
+<h3 id="94"><a class="toclink" href="#94">9.4 版本号收敛为单一来源</a></h3>
+<p>新增 <code>version.py</code>：GUI 标题、后端 <code>system.info</code>、spec 的 exe 版本属性、打包脚本命名全部读它；<br />
+<code>sim_gui.py</code> 文档字符串保留 "版本 v1.7.9"，供"从 exe 字节码识别版本"的命名工具继续有效。</p>
+<h3 id="95-http"><a class="toclink" href="#95-http">9.5 本轮新增测试（后端分层 + HTTP 端到端）</a></h3>
+<ul>
+<li>干净解释器导入后端<strong>不拉 tkinter</strong>；</li>
+<li>契约 26 个方法，未知方法/缺参数被拒；</li>
+<li>接口走完整生命周期：创建（真实 loopback）→ 启动 → <strong>真实 socket 客户端读到数据</strong> → 读写内存 → 设置变化模式/单寄存器配置 → 停止 → 删除；</li>
+<li>事件广播被捕获；</li>
+<li><strong>HTTP 端到端</strong>：<code>/health</code>、<code>/contract</code>、<code>/rpc</code> 读列表/创建设备/读内存、错误方法返回结构化错误；</li>
+<li>持久化：接口保存 → 新后端实例恢复（内存值、单寄存器配置一致）。</li>
+</ul>
+<h3 id="96"><a class="toclink" href="#96">9.6 边界硬化（"各层不互相影响"落地为机制）</a></h3>
+<p>第一轮分层后前端还残留少量"直连后端"的缝，本轮全部收口，并把边界写成自动化断言：</p>
+<table>
+<thead>
+<tr>
+<th>残留</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前端 import <code>CModbusServer</code> / <code>CDHCPModbusServer</code>（含 <code>list_network_interfaces</code>、<code>generate_unique_mac</code>）/ <code>global_timer</code> / <code>device_store</code></td>
+<td>全部删除；改走门面 <code>backend.list_interfaces()</code> / <code>generate_mac()</code> / <code>start_runtime()</code>/<code>stop_runtime()</code> / <code>store_path()</code></td>
+</tr>
+<tr>
+<td>前端 6 处自建 <code>DeviceInfo</code>（模式1/2/3、批量导入、单设备导入）</td>
+<td>改为 <code>create_static_device</code> / <code>create_dhcp_device</code> / 新增的 <code>create_device_from_config</code>（导入场景，支持内存覆盖项）</td>
+</tr>
+<tr>
+<td>前端直接读后端登记表 dict（可写）</td>
+<td>改为 <code>backend.devices.view()</code>，返回 <code>MappingProxyType</code> <strong>只读视图</strong>，写入直接 <code>TypeError</code></td>
+</tr>
+<tr>
+<td>领域模型与版本号在多处重复定义</td>
+<td>模型从 <code>core.api</code> 统一导出；<code>APP_VERSION</code> 收敛到 <code>version.py</code>（GUI 不再自己定义，测试断言三方一致）</td>
+</tr>
+</tbody>
+</table>
+<p>新增 <code>test_layering()</code>（7 项，AST 解析真实 import、不误报注释）：<br />
+后端/适配层不 import GUI/tkinter；后端不 import 适配层；前端只从 <code>core.api</code> 用后端；<br />
+前端不建从站实例/不写登记表/不自造设备对象；登记表只读；<strong>前端调用的 27 个 <code>backend.*</code> 符号全部存在</strong>；<br />
+干净解释器导入后端时 <code>tkinter</code>/<code>sim_gui</code> 均未加载。</p>
+<p>结果：前端直连后端模块 import <strong>0</strong>、自造设备对象 <strong>0</strong>、写登记表 <strong>0</strong>；<code>sim_gui.py</code> 4485 行。</p>
+<h3 id="97"><a class="toclink" href="#97">9.7 写侧边界收口（前端不再改后端对象、不再伸手进子服务）</a></h3>
+<p>9.6 只堵住了"读"和"造对象"，<strong>写</strong>还有两条缝：前端仍会 <code>self.backend.devices.start(device)</code> 这样<br />
+绕过门面直接调子服务，也会直接给 <code>device.memory_config[...]</code>、<code>device.register_configs[...]</code>、<br />
+<code>device.device_memory[...]</code>、<code>device.xml_config[...]</code>、<code>device.name</code> 赋值 —— 这些改的都是后端内部状态。<br />
+本轮把写侧一次性收干净。</p>
+<table>
+<thead>
+<tr>
+<th>残留</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前端 34 处 <code>self.backend.devices/memory/xml/network/events.&lt;方法&gt;</code> 直连子服务</td>
+<td>全部改走门面：<code>start_device</code>/<code>stop_device</code>/<code>delete_device</code>/<code>remove_device</code>/<code>clear_devices</code>、<code>memory_config_from_xml</code>、<code>ensure_device_memory</code>、<code>fill_memory_from_xml</code>、<code>initialize_registers_from_xml</code>、<code>apply_memory_size</code>/<code>apply_memory_size_from_xml</code>、<code>apply_change_modes</code>、<code>sync_memory_to_runtime</code>/<code>sync_register_configs_to_runtime</code>、<code>xml_to_dict</code>/<code>xml_dict_to_dom</code>/<code>xml_add_memory</code>、<code>add_ip_to_interface</code>/<code>remove_ip_from_interface</code>、<code>device_view</code>、<code>subscribe</code>、<code>refresh_statuses</code></td>
+</tr>
+<tr>
+<td>前端直接改 <code>device.memory_config[...]</code>（批量配置 + 内存配置对话框 8 处）</td>
+<td>改内存配置对话框为 <strong><code>LiveConfig</code></strong>（<code>dict</code> 子类，写即经 <code>update_memory_config(apply=False)</code> 交回后端）；批量配置改 <code>get_memory_config</code> 取副本 → 改 → <code>update_memory_config</code>。<strong>前端与后端不再共享同一个 dict</strong></td>
+</tr>
+<tr>
+<td>前端直接改 <code>device.register_configs[...]</code>（单独设置寄存器）</td>
+<td>改为组装 <code>{地址: 配置}</code> → <code>set_register_configs</code>；判定/显示改读过 <code>get_register_configs</code> 的副本</td>
+</tr>
+<tr>
+<td>前端自己扩内存、自己压缩内存、自己维护地址映射（新增/删除寄存器，约 120 行）</td>
+<td>下沉为 <code>add_memory_registers</code> / <code>delete_memory_registers</code>：<strong>扩内存 + 改数量 + 补/重建地址映射 + 清理单独配置 + 清理 XML 条目 + 同步运行实例</strong>全在后端一处完成</td>
+</tr>
+<tr>
+<td>前端直接改 <code>device.xml_config['attributes']</code>（增/删条目）</td>
+<td>改为 <code>add_xml_registers</code> / <code>remove_xml_registers</code>；读改 <code>get_xml_config</code>（深拷贝）</td>
+</tr>
+<tr>
+<td>前端直接改 <code>device.name</code> / <code>device.response_delay</code>，并自己调 <code>server_instance.set_timeout()</code></td>
+<td>改为 <code>update_device_info(device_id, name=, response_delay=)</code>，由后端一并推给运行实例</td>
+</tr>
+<tr>
+<td>前端伸手进 <code>server_instance.mem</code> / <code>connections</code> 取实时内存、<code>server_instance.export_to_xml/apply_xml_config</code></td>
+<td>改走 <code>is_device_running</code> / <code>get_runtime_memory</code>（只读快照）/ <code>refresh_runtime_memory</code> / <code>export_device_to_xml</code> / <code>apply_xml_config</code></td>
+</tr>
+<tr>
+<td>前端自己调 <code>server_instance.stop()</code>（4 处删除/退出路径）</td>
+<td>改走 <code>stop_device(device_id)</code></td>
+</tr>
+<tr>
+<td>界面句柄挂在后端对象上（<code>device.memory_dialog</code> / <code>memory_trees</code> / <code>register_dialog</code> / <code>register_trees</code>）</td>
+<td>搬到前端自己的 <code>self._memory_dialogs/_memory_trees/_register_dialogs/_register_trees</code>（后端模型不再携带 UI 状态）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>顺手修掉的真 bug</strong></p>
+<ol>
+<li><strong><code>CDHCPModbusServer</code> 未导入 → <code>NameError</code></strong>：GUI 里 3 处 <code>CDHCPModbusServer.import_from_xml(filepath)</code><br />
+   （选 XML 模板、从 XML 创建设备、导入 XML 配置到选中设备）根本没有对应的 import，<br />
+   走到就崩。现在统一走 <code>backend.import_device_config_from_xml(filepath)</code>，路径可用。</li>
+<li><strong>数量与内存长度会不一致</strong>：<code>config['count']</code> 被改大/改小时 <code>device_memory</code> 不一定跟着变<br />
+   （前端各写各的）。现在 <code>count</code> 是唯一来源：<code>update_memory_config</code> 会调<br />
+<code>_resize_device_memory</code> 对齐长度，<code>add/delete_memory_registers</code> 也走同一个对齐函数；<br />
+   测试断言"数量 × 字节宽度 == 内存长度"。</li>
+<li><strong>非 XML 设备的地址映射是残缺的</strong>：设备创建时只有 <code>memory_config</code>，<code>address_maps</code> 是空的，<br />
+   只有"新增寄存器"才会顺手建表 —— 于是表里<strong>只有新增的那几个地址</strong>（索引 0,1,2…），<br />
+   和原有寄存器对不上，界面显示会一半走映射、一半走线性推算。现在 <code>_ensure_address_map</code><br />
+   按 Modbus 段起点（1/10001/30001/40001）把映射补齐，新增/删除/显示/下发用同一套索引。</li>
+<li><strong><code>_add_registers</code> 是坏的死代码</strong>：它只把 <code>config['count']</code> 加上去，<strong>不扩内存</strong>，也没有任何调用点<br />
+   （<code>_edit_register</code> 同样无人调用，且按"直改后端 dict"的老模型写）。两个都已删除。</li>
+</ol>
+<p><strong>新增边界断言（<code>test_layering()</code> 7 → 10 项）</strong></p>
+<ul>
+<li>前端不出现 <code>self.backend.&lt;子服务&gt;.*</code>（<code>devices</code>/<code>memory</code>/<code>events</code>/<code>network</code>/<code>xml</code>）= <strong>0</strong>；</li>
+<li>前端不直接写后端域对象（赋值 / 下标赋值 / <code>pop</code>·<code>clear</code>·<code>update</code>·<code>append</code>·<code>setdefault</code> 变异调用）= <strong>0</strong>；</li>
+<li>前端用到的 <strong>51 个 <code>BackendAPI</code> 接口</strong>全部真实存在。</li>
+</ul>
+<p><strong>新增写侧接口行为测试（13 项）</strong></p>
+<p><code>get_memory_config</code> 给的是<strong>深拷贝</strong>（改副本、改嵌套的 <code>addresses</code> 列表都不影响后端）；<code>update_memory_config</code> 改得动后端且数量↔内存长度一致；<br />
+<code>add_memory_registers</code> 扩容 + 补地址映射、重复地址被拒；<code>set_register_configs</code> 批量写入生效；<br />
+<code>delete_memory_registers</code> 缩容 + 清掉被删点的单独配置；<code>update_device_info</code> 改名/延迟生效；<br />
+<code>is_device_running</code> 反映真实状态；未启动设备取实时内存报错；<code>device_view</code> 仍是只读视图。</p>
+<p><strong>新增静态名字解析（1 项，防 NameError）</strong></p>
+<p>上面 bug ① 暴露了一个更普遍的盲区：<strong>"用了但没定义"的名字，语法检查和普通测试都发现不了</strong>。<br />
+新增 <code>test_static_names()</code>：用 <code>symtable</code> 对 <strong>17 个源文件</strong>做作用域敏感的解析，<br />
+找出所有"被引用但既不是局部/闭包变量、也不是模块级绑定、也不是内置名"的标识符<br />
+（闭包变量与 lambda 默认参数不会误报）。这条检查就是给 bug ① 那类问题装的警报器。</p>
+<p><strong>接口契约同步</strong>：<code>core/rpc.py</code> 新增 <code>memory.get_config</code> / <code>memory.update_config</code> /<br />
+<code>memory.set_register_configs</code> / <code>memory.add_registers</code> / <code>memory.delete_registers</code> /<br />
+<code>devices.update</code> / <code>devices.clear</code>，HTTP 前端与 Web 前端同样能用这些能力。<br />
+事件总线新增 <code>register_config_changed</code> 主题。</p>
+<p>结果：前端子服务直连 <strong>0</strong>、域对象直接写入 <strong>0</strong>、运行时实例直连 <strong>0</strong>；<br />
+<code>sim_gui.py</code> 4485 → <strong>4216 行</strong>（累计从 6198 减 1982 行）；同时修掉 4 个真问题。</p>
+<p><strong>遗留（本轮未动，供下一轮参考）</strong>：GUI 里还有 4 个<strong>改造前就存在</strong>的无人调用私有方法<br />
+（<code>_load_network_interfaces</code>、<code>_on_value_mode_change</code>、<code>_set_all_values</code>、<code>_update_log_text</code>）。<br />
+它们与本轮边界无关，没顺手删以免混进无关改动，可另起一轮清理。</p>
+<h3 id="98-src-scripts-docs-tests"><a class="toclink" href="#98-src-scripts-docs-tests">9.8 目录整理（src / scripts / docs / tests 分组）</a></h3>
+<p>原来 30 个文件平铺在项目根：应用源码、打包脚本、说明文档、测试脚本混在一起，既看不出谁是谁，<br />
+也容易改错。本轮按用途分成四个目录，根目录只留 <code>README.md</code>、<code>requirements.txt</code>、<code>图标.jpg</code>、<br />
+<code>xml文件信息/</code>：</p>
+<table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/</code></td>
+<td>应用源码：<code>sim_gui.py</code>（入口）+ 8 个模块 + <code>core/</code> + <code>adapters/</code></td>
+</tr>
+<tr>
+<td><code>scripts/</code></td>
+<td><code>build_release.py</code>/<code>.bat</code>、<code>clean_build.py</code>、<code>CM941Sim.spec</code>、<code>copy_manual.py</code>、<code>copy_to_dist.py</code>、<code>trim_manual.py</code>、<code>convert_markdown_to_html.py</code>、<code>run_gui.py</code>、<code>启动GUI.bat</code>、<code>tools/</code></td>
+</tr>
+<tr>
+<td><code>docs/</code></td>
+<td>用户手册 / 架构说明 / 源码优化说明 / 工作守则（各 .md + .html）</td>
+</tr>
+<tr>
+<td><code>tests/</code></td>
+<td><code>test_optimizations.py</code>、<code>test_dhcp_optimization.py</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>这不是搬文件就完事</strong> —— 所有脚本原来都用 <code>HERE = dirname(__file__)</code> 再拼相对路径，<br />
+隐含假设"我和源码/文档同级"。搬进子目录后 <code>HERE</code> 变成子目录，于是统一改成：</p>
+<pre><code class="language-python">HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)          # scripts\ 或 tests\ 的上一级
+</code></pre>
+<p>改动清单（每一条都是"改完必须验证"的点）：</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>改动</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scripts/CM941Sim.spec</code></td>
+<td>新增 <code>_project_root()</code>（兼容 PyInstaller 注入的 <code>SPECPATH</code> 与不同 cwd）；入口改 <code>ROOT/src/sim_gui.py</code>、<code>pathex=[SRC_DIR]</code>、datas 源改 <code>ROOT/docs/用户手册.html</code> 等绝对路径；<strong>datas 目标保持 <code>.</code></strong>，打包后运行时布局不变</td>
+</tr>
+<tr>
+<td><code>src/sim_gui.py</code></td>
+<td>资源查找从"假定资源在本文件旁边"改成多候选：<code>_MEIPASS</code> → <code>src/</code> → <code>ROOT/</code> → <code>ROOT/docs/</code>（<code>get_resource_path</code>）；文件对话框初始目录用新的 <code>get_data_dir("xml文件信息")</code></td>
+</tr>
+<tr>
+<td><code>scripts/build_release.py</code></td>
+<td><code>SPEC</code>/<code>RENAME_TOOL</code>/<code>DIST_DIR</code>/<code>build</code> 全部改为 <code>ROOT</code> 基准；版本号从 <code>ROOT/src/</code> 读；PyInstaller 的 <code>cwd=ROOT</code></td>
+</tr>
+<tr>
+<td><code>scripts/clean_build.py</code></td>
+<td>清的是 <code>ROOT/build</code>、<code>ROOT/dist</code>（原来清的是自己旁边）</td>
+</tr>
+<tr>
+<td><code>scripts/copy_manual.py</code> / <code>trim_manual.py</code></td>
+<td>源文件改指 <code>ROOT/docs/</code></td>
+</tr>
+<tr>
+<td><code>scripts/convert_markdown_to_html.py</code></td>
+<td>扫描并输出到 <code>ROOT/docs/</code>（原来扫自己所在目录）</td>
+</tr>
+<tr>
+<td><code>scripts/run_gui.py</code></td>
+<td>先把 <code>ROOT/src</code> 加进 <code>sys.path</code> 再 <code>import sim_gui</code></td>
+</tr>
+<tr>
+<td><code>scripts/build_release.bat</code> / <code>启动GUI.bat</code></td>
+<td><code>cd /d "%~dp0.."</code> 切到项目根，再调用 <code>scripts\...</code></td>
+</tr>
+<tr>
+<td><code>scripts/tools/rename_exe_version.bat</code></td>
+<td>改名目标从"上级目录"改成构建产物 <code>ROOT/dist/CM941Sim</code></td>
+</tr>
+<tr>
+<td><code>tests/test_optimizations.py</code></td>
+<td>引入 <code>TESTS_DIR</code>/<code>ROOT</code>/<code>SRC_DIR</code>/<code>SCRIPTS_DIR</code>：<code>HERE</code> 保留旧名但语义改为"应用源码目录"（30 余处读取源码的写法不用动），spec 与打包脚本的路径改指 <code>SCRIPTS_DIR</code>；两个子进程探针的 <code>cwd</code> 改指 <code>SRC_DIR</code>；临时目录从源码目录挪到 <code>tests/</code> 下</td>
+</tr>
+<tr>
+<td><code>tests/test_dhcp_optimization.py</code></td>
+<td>手工压测脚本把 <code>ROOT/src</code> 加进 <code>sys.path</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>新增 <code>test_layout()</code>（9 项断言）</strong>：四个分组目录齐备、9 类关键文件在位、<br />
+spec 的项目根解析对 <code>SPECPATH</code> 与 cwd 都成立、<code>build_release</code>/<code>clean_build</code>/<code>copy_manual</code>/<code>trim_manual</code><br />
+的锚点正确，以及<strong>在子进程里真实调用 GUI 的 <code>get_resource_path</code>/<code>get_data_dir</code></strong>，<br />
+确认帮助菜单找得到 <code>docs/用户手册.html</code>、文件对话框找得到 <code>xml文件信息</code>。<br />
+<code>test_spec()</code> 也加了一条"spec 路径以项目根为基准"的断言，防止后人改回扁平假设。</p>
+<p>顺手删除：交付目录根部重复的 <code>tools\</code>（与源码树那份逐字节相同，容易版本漂移）。</p>
+<p>结果：项目根从 30 个文件降到 <strong>3 个文件</strong>（README / requirements.txt / 图标.jpg）+ 5 个目录（含样例目录 xml文件信息/）；打包产物的运行时布局与分组前<strong>完全一致</strong><br />
+（datas 目标未变），exe 行为不受影响。</p>
+<h3 id="99-venv-exe"><a class="toclink" href="#99-venv-exe">9.9 真实环境验证（venv + 真依赖 + 真打包 + 真跑 exe）</a></h3>
+<p>前面所有轮次的验证都是"离线"的：本机没装 scapy / PyInstaller，打包与真机收发只能给结论性预期。<br />
+本轮在主路径建了虚拟环境 <code>CM941Sim\.venv</code>，把 <code>requirements.txt</code> 真装一遍，把不确定的部分补上：</p>
+<pre><code class="language-bat">python -m venv CM941Sim\.venv
+CM941Sim\.venv\Scripts\python -m pip install -r CM941Sim\source\requirements.txt
+:: 实测版本：scapy 2.7.0 / pyinstaller 6.22.3 / pillow 12.3.0 / markdown 3.10.3 / Python 3.14.7
+</code></pre>
+<p><strong>验证到什么程度</strong></p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>离线回归</td>
+<td><strong>210 项全通过</strong>（真 scapy 在场，测试自带的 scapy 打桩仍生效）</td>
+</tr>
+<tr>
+<td>真实依赖导入</td>
+<td><code>scapy</code> 各层、<code>PIL</code>、<code>markdown</code>、<code>PyInstaller</code>、全部应用模块（不再打桩）</td>
+</tr>
+<tr>
+<td>真实网卡枚举</td>
+<td><code>list_network_interfaces()</code> 返回 5 个真实网卡；<code>generate_unique_mac()</code> 正常</td>
+</tr>
+<tr>
+<td><strong>真实 Modbus TCP 往返</strong></td>
+<td>loopback 静态设备起真 socket，raw socket 发功能码 03 → 响应 <code>000100000009010306008800880088</code>，三个 0x0088=136 读回正确</td>
+</tr>
+<tr>
+<td>接口读写内存</td>
+<td><code>write_memory</code> → <code>read_memory</code> 一致；停止后端口释放</td>
+</tr>
+<tr>
+<td><strong>真实 PyInstaller 打包</strong></td>
+<td><code>python scripts\build_release.py</code> 端到端成功，并自动改名为 <code>CMDBServer_v1.7.9.exe</code></td>
+</tr>
+<tr>
+<td><strong>真跑打包后的 exe</strong></td>
+<td>进程存活、<strong>窗口标题 <code>CM941Sim 设备管理器 v1.7.9</code></strong>、启动日志只有 <code>系统启动成功</code></td>
+</tr>
+<tr>
+<td>体积（P1-2 的"待实测"）</td>
+<td><strong><code>_internal</code> 23.7 MB + exe 5.8 MB = 29.5 MB</strong>（当前交付 118.9 + 10.7 = 129.7 MB，<strong>小 77%</strong>）</td>
+</tr>
+<tr>
+<td><code>EXCLUDES</code> 生效</td>
+<td><code>numpy</code>/<code>matplotlib</code>/<code>PIL</code>/<code>psutil</code>/<code>tornado</code> 确认都不在产物里</td>
+</tr>
+<tr>
+<td>包内手册</td>
+<td><code>_internal\用户手册.html</code> = 25419 B，即新版 <strong>v2.0</strong>（旧包是 62463 B 的 v1.1）</td>
+</tr>
+<tr>
+<td>XML 样例</td>
+<td><code>_internal\xml文件信息\附件2-XML文件示例\</code> 5 个样例都在，仅 0.07 MB</td>
+</tr>
+</tbody>
+</table>
+<p><strong>因此抓到并修掉一个真 bug（只有真实运行才暴露）</strong></p>
+<p>第一次跑打包出来的 exe，启动日志第一行是：</p>
+<pre><code>加载网卡列表失败: 'sim_gui' object has no attribute 'backend'
+</code></pre>
+<p>根因：<code>sim_gui.__init__</code> 里 <code>self.backend = BackendAPI(...)</code> 写在<br />
+<code>self._create_main_layout()</code> <strong>之后</strong>，而布局阶段（<code>_load_global_network_interfaces()</code>）<br />
+就要用 <code>self.backend.list_interfaces()</code>。异常被 <code>except</code> 吞掉只留一行日志，<br />
+后果是<strong>网卡下拉框启动时是空的</strong>，用户会以为"程序没识别到网卡"。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>来源</td>
+<td><strong>不是本轮改动引入</strong>：查重组前备份，同样顺序、同样问题；来自把 <code>list_network_interfaces()</code> 改成 <code>backend.list_interfaces()</code> 的那一轮</td>
+</tr>
+<tr>
+<td>修复</td>
+<td>把 <code>BackendAPI</code> 的创建（含 <code>set_interface_provider</code> / <code>store_path</code>）提到 <code>_create_menu()</code> / <code>_create_main_layout()</code> 之前，并加注释说明为什么顺序不能动</td>
+</tr>
+<tr>
+<td>顺带删除</td>
+<td><code>_load_network_interfaces()</code>：无调用点，且引用 <code>self.interface_combo</code> / <code>self.interface_var</code> —— 这两个控件在界面里<strong>根本不存在</strong>（主界面只有 <code>global_interface_combo</code>），一旦被调用必然 <code>AttributeError</code>；它与出问题的那支是同名姊妹函数</td>
+</tr>
+<tr>
+<td>防回归</td>
+<td>新增 <strong><code>test_gui_startup()</code></strong>：真的把界面建起来一次，断言「窗口标题带版本号」「网卡下拉框有内容」「启动日志没有失败/错误字样」「记录了系统启动成功」。没有桌面/Tk 的机器自动跳过，不影响离线可跑性</td>
+</tr>
+</tbody>
+</table>
+<p><strong>遗留（本轮未动，供下一轮参考）</strong>：GUI 里还有 3 个改造前就存在的无人调用私有方法<br />
+（<code>_on_value_mode_change</code>、<code>_set_all_values</code>、<code>_update_log_text</code>），另起一轮清理更清楚。</p>
+<p><strong>没验证到的</strong>：真机上的 <strong>DHCP 虚拟设备收发</strong> 与 <strong>静态设备对被测主站的响应</strong>需要<br />
+Npcap + 管理员 + 真实被测设备；本机 <code>wpcap.dll</code> 缺失（打包日志有<br />
+<code>Library wpcap.dll required via ctypes not found</code> 警告，属预期），所以 spec 注释里要求的<br />
+excludes 专项回归（DHCP/静态收发、XML 导入导出、帮助菜单）仍需在构建机上人工过一遍。<br />
+另外本次构建用的是 <strong>Python 3.14 + Tcl/Tk 9</strong>，已交付 exe 是 <strong>Python 3.11 + Tcl/Tk 8.6</strong>，<br />
+换 Python 版本本身也需要一次回归。</p>
+<h3 id="910-npcap-99"><a class="toclink" href="#910-npcap-99">9.10 真机 Npcap 收发验证（补上 9.9 里"没验证到"的部分）</a></h3>
+<p>9.9 的结论里有一条是"本机 <code>wpcap.dll</code> 缺失，DHCP/静态真机收发没回归过"。这个判断<strong>错了</strong>：<br />
+Npcap 其实装着（Wireshark 顺带装的），只是它的 DLL 放在 <code>C:\Windows\System32\Npcap\</code>、<br />
+<strong>不在 PATH 上</strong>，所以裸 <code>WinDLL('wpcap.dll')</code> 会失败、PyInstaller 构建期也会报<br />
+<code>Library wpcap.dll required via ctypes not found</code> —— 但 <strong>scapy 自己会去那个目录找</strong>，<br />
+运行期完全正常。这条警告是构建期的、无害的。</p>
+<p>实测环境：Npcap 1.10.6（服务 <code>npcap</code> Running，注册表 <code>AdminOnly=0</code>）+ 管理员令牌（High Mandatory）。<br />
+接口 <code>以太网 4</code>（Intel I226-LM，192.168.100.28/24）。</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>实测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scapy 能否用 Npcap</td>
+<td>枚举到 13 个接口；在 <code>\Device\NPF_Loopback</code> 上开真捕获句柄，2 秒抓到 61 个包；<code>sendp</code> 成功</td>
+</tr>
+<tr>
+<td><strong>真实 DHCP 取址</strong></td>
+<td><code>DHCP获取IP成功: 192.168.100.65</code>（真发 DISCOVER/REQUEST、真收 OFFER/ACK，同网段）</td>
+</tr>
+<tr>
+<td><strong>DHCP 模组路径的 Modbus 往返</strong></td>
+<td>socket 客户端连到该"伪造 IP"，raw 功能码 03 → <code>00020000000701030412341234</code>，两个 <code>0x1234</code>=4660 正确；接口写内存后再读 = <code>(1111, 2222)</code></td>
+</tr>
+<tr>
+<td>DHCP 停止</td>
+<td>发出 RELEASE 后正常停止，<code>stop_device</code> 耗时 4.0s</td>
+</tr>
+<tr>
+<td><strong>无服务器退避（P0-3）</strong></td>
+<td>105s 内只发 <strong>4 次</strong> DISCOVER，间隔 <strong>15/25/45s</strong>（= 退避 10/20/40 + <code>request_ip()</code> 等应答约 5s）；旧行为固定 10s 会发约 11 次</td>
+</tr>
+<tr>
+<td><strong>日志聚合（P0-2/P0-3）</strong></td>
+<td>105s 共 <strong>8 行</strong>日志、其中 <strong>WARNING 仅 1 行</strong>；旧行为每次失败记 2 行 → 约 14 行</td>
+</tr>
+<tr>
+<td><strong>线程回收</strong></td>
+<td>停止后 12s，设备线程（<code>_request_loop</code>/<code>_renew_loop</code>/<code>_monitor_dhcp</code>）<strong>全部退出</strong>，只剩 <code>_sniff_loop</code>（全局 DHCP 嗅探单例）与 <code>_flush_loop</code>（日志刷盘）——这两个是<strong>设计常驻</strong>，进程退出才结束</td>
+</tr>
+</tbody>
+</table>
+<p><strong>过程中修正过一次自己的误判</strong>：初测按"线程数回到基线"判定，得出"<code>_request_loop</code> 泄漏"的结论。<br />
+用 <code>sys._current_frames()</code> 打出每个线程的栈后确认：它只是<strong>有界延迟</strong>（轮询睡眠最长 ~10s 后才退出），<br />
+反复启停 3 次线程数稳定在 3，<strong>没有累积增长</strong>。误判的原因是在不同时刻取样。</p>
+<p><strong>顺手补的离线守卫</strong>：<code>_request_loop</code> 的退避公式原来是内联表达式、没有可测钩子，只能靠真机观察。<br />
+已提成 <code>_request_retry_interval(fail)</code>（与既有的 <code>_renew_retry_interval</code> 对齐），<br />
+并加断言"10/20/40/80/160/300 并封顶"+"fail&lt;=0 不炸"——这样真机测到的那条曲线以后有离线守卫。</p>
+<p><strong>仍然没验证到的</strong>：① 真机被测主站对模拟设备的访问（需要一台真的 Modbus 主站/网关）；<br />
+② 新构建是 <strong>Python 3.14 + Tcl/Tk 9</strong>，已交付 exe 是 <strong>Python 3.11 + Tcl/Tk 8.6</strong>，换 Python 版本需单独回归；<br />
+③ excludes 专项回归里的 XML 导入导出与帮助菜单（这两项在离线测试与 GUI 冒烟里已覆盖，<br />
+但没在"打包后的 exe"上点过）。</p>
+<h3 id="911"><a class="toclink" href="#911">9.11 隔离网多设备带载验证 + 又修掉一个"谎报启动成功"</a></h3>
+<p>9.10 之后在<strong>隔离网</strong>（<code>以太网</code>，I226-V，1 Gbps，网内无 DHCP 服务器）上做了带载验证 ——<br />
+这才是这个工具的正题（一台 PC 模拟多台从站）。</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>实测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>静态 IP 多设备</strong>（8 台，各占一个 IP:502）</td>
+<td>netsh 加 8 个 IP → 8 台全部启动 → <strong>8/8 逐台读回自己的初值（无串台）</strong> → 各写不同值后 <strong>8/8 读回</strong> → 删设备 + 移除 IP 全部干净</td>
+</tr>
+<tr>
+<td><strong>同一 IP 多端口</strong>（4 台，端口 5021-5024）</td>
+<td><strong>4/4 各自读回自己的值</strong>；同一端口 4 路并发连接全部可读（工作守则 14.2 的 4 路上限）</td>
+</tr>
+<tr>
+<td><strong>20 台 DHCP 设备并发退避</strong>（隔离网无服务器）</td>
+<td>20 台全部启动；<strong>嗅探器只有 1 个</strong>（20 台共用，不是 20 个 Npcap 句柄）；线程 63 = 主 + 1 嗅探 + 20 请求 + 20 监控 + 1 刷盘</td>
+</tr>
+<tr>
+<td>日志聚合（20 台 × 90s）</td>
+<td><strong>81 行</strong>（WARNING 20、ERROR 0）；旧行为约 <strong>360 行</strong> → 少 77%</td>
+</tr>
+<tr>
+<td>资源回收</td>
+<td>停止后设备线程全部退出，只剩 <code>_sniff_loop</code> / <code>_flush_loop</code> 两个设计常驻线程</td>
+</tr>
+</tbody>
+</table>
+<p><strong>过程中先误判、再定位，最后挖出一个真 bug</strong></p>
+<p>我一开始把"同 IP 多端口 4 台全部连接被拒"当成应用缺陷，写了个逐层诊断脚本才发现：<br />
+<strong>那是我自己测试的问题</strong>（加完网卡 IP 只 <code>sleep(2)</code> 就绑定，IP 还没生效 → <code>WSAEADDRNOTAVAIL</code>）；<br />
+诊断脚本把等待改成 3~4 秒后 4/4 全通过。</p>
+<p>但同一个诊断脚本顺手做的<strong>反向验证</strong>（绑定一个不属于本机网卡的 IP）暴露了真问题：</p>
+<pre><code>ERROR: 设备启动失败: 192.168.77.99:502 绑定端口失败（...）: [WinError 10049]
+设备启动成功: ghost                                      ← 自相矛盾
+start_device 返回 {'started': True, 'status': '未通信'}    ← 谎报成功
+device.status=未通信    is_device_running=True           ← 实际没有监听
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>根因</td>
+<td><code>CModbusServer.start()</code> 在 <code>_initsocket()</code> 绑定失败时只把 <code>__workstatus__</code> 置 <code>STOPED</code> 然后 <code>return</code>（返回 <code>None</code>）；<code>DeviceManager._start_device</code> 无条件继续往下走，把设备标成"未通信"、打日志"设备启动成功"、<code>return True</code>。上一轮只做到"绑定失败记 ERROR"，<strong>失败信号没有传到设备状态层</strong></td>
+</tr>
+<tr>
+<td>后果</td>
+<td>用户填一个不属于本机网卡的 IP（很常见）或端口被占：界面显示"启动成功/未通信"，实际没有任何监听，唯一线索是日志里一行 ERROR → 现场表现为"模拟器起来了但主站连不上，也不报错"</td>
+</tr>
+<tr>
+<td>修复</td>
+<td><code>CModbusServer.start()</code> 改为返回 <code>bool</code> 并新增 <code>is_running()</code>；<code>_start_device</code> 静态分支检查结果，失败时清掉 <code>server_instance</code>、<code>stop()</code> 收尾并抛 <code>RuntimeError</code>，于是设备保持"未启动"、<code>start_device</code> 抛异常（GUI 已有 try/except 弹错误框）</td>
+</tr>
+<tr>
+<td>防回归</td>
+<td>新增 3 条断言：绑定失败时 <code>start_device</code> <strong>不再谎报成功</strong>、设备仍是"未启动"且 <code>is_device_running</code> 为 False、不残留 <code>server_instance</code>。用 RFC5737 的 <code>192.0.2.99</code>（保证不属于本机任何网卡）触发，<strong>完全离线可跑</strong>；同时把既有的"端口被占用"断言升级为检查 <code>start()</code> 返回值与 <code>is_running()</code></td>
+</tr>
+</tbody>
+</table>
+<p>顺带确认：<code>CModbusServer.start()</code> 全工程只有 <code>device_manager</code> 一个调用点，改成返回 <code>bool</code> 不影响其它路径；<br />
+DHCP 分支的 <code>start()</code> 不做绑定（拿到租约后才起 scapy 服务），不存在同类问题。</p>
+<h3 id="912-dhcp"><a class="toclink" href="#912-dhcp">9.12 隔离网配上 DHCP 服务器后的完整链路 + 规模测试</a></h3>
+<p>9.11 用的隔离网没有 DHCP 服务器，只验证了"取不到址时的退避"。这次网内起了 DHCP 服务器<br />
+（<code>以太网</code> 自身拿到 <code>10.10.10.102/16</code>，服务器 <code>10.10.10.1</code>），于是把<strong>成功路径</strong>和<strong>规模</strong>都补上。</p>
+<p><strong>成功路径（真实 DISCOVER/OFFER/REQUEST/ACK）</strong></p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>实测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单台</td>
+<td>2 秒取到租约 <code>10.10.10.103</code>；经该（伪造）IP 读回 <code>(4660, 4660)</code>；写内存后读回 <code>(1111, 2222)</code></td>
+</tr>
+<tr>
+<td>10 台并发</td>
+<td><strong>10/10 全部取到唯一租约</strong>（.104–.113，3 秒）；<strong>10/10 各自答自己的数据（无串台）</strong></td>
+</tr>
+<tr>
+<td>30 台并发</td>
+<td><strong>30/30 全部取到唯一租约</strong>（.103–.132，3 秒）；<strong>90/90 次读全部正确</strong></td>
+</tr>
+<tr>
+<td>租约解析</td>
+<td><code>租约=14400s, T1=7200.0s, T2=12600.0s (协议模式)</code> —— T1=50%、T2=87.5%，符合 RFC2131</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>全程 <strong>0 ERROR</strong>；每台一行"DHCP获取IP成功"</td>
+</tr>
+<tr>
+<td>回收</td>
+<td>停止后设备线程<strong>全部退出</strong>，只剩 <code>_sniff_loop</code> / <code>_flush_loop</code> 两个设计常驻线程</td>
+</tr>
+</tbody>
+</table>
+<p><strong>嗅探器架构（原先我误解，实为设计如此）</strong></p>
+<ul>
+<li><code>_sniff_loop</code> × <strong>1</strong>：全局 DHCP 嗅探单例，所有设备共用；</li>
+<li><code>_tcp_sniff_loop</code> × <strong>每台 1 个</strong>：虚拟 IP 未绑到网卡，BPF 只能过滤 <code>tcp and dst port 502</code>，<br />
+  再在回调里按目的 IP 匹配，所以每台设备必须有自己的嗅探器；</li>
+<li>而且是<strong>懒启动</strong>：读数前 0 个，访问过之后才等于设备数（空闲设备不占 Npcap 句柄）。</li>
+</ul>
+<p><strong>规模特征（同一台机、同一网段实测）</strong></p>
+<table>
+<thead>
+<tr>
+<th>设备数</th>
+<th>取址</th>
+<th>Modbus 读</th>
+<th>延迟中位</th>
+<th>延迟尖峰</th>
+<th>线程（读前 / 读后）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3</td>
+<td>3/3</td>
+<td>9/9</td>
+<td>19 ms</td>
+<td>1 个 3059 ms</td>
+<td>12 / 18</td>
+</tr>
+<tr>
+<td>10</td>
+<td>10/10</td>
+<td>30/30</td>
+<td>33 ms</td>
+<td>1 个 3053 ms（首台首次）</td>
+<td>33 / 53</td>
+</tr>
+<tr>
+<td>30</td>
+<td>30/30</td>
+<td>90/90</td>
+<td>88 ms</td>
+<td>P90 1311 ms、最大 7201 ms</td>
+<td>93 / 153</td>
+</tr>
+</tbody>
+</table>
+<p>结论与建议：</p>
+<ol>
+<li><strong>正确性没问题</strong>：30 台规模下每个包的读写都落在正确的设备上，停止后资源全部回收；</li>
+<li><strong>中位延迟随设备数上升</strong>（19→33→88 ms），与"每个包要被 N 个 TCP 嗅探回调各检查一遍"的<br />
+   O(N) 开销一致；</li>
+<li><strong>偶发秒级尖峰</strong>（1~7 s），集中出现在某台设备的<strong>首次连接</strong>、也就是它的 TCP 嗅探器刚懒启动的<br />
+   窗口里 —— 表现为客户端 SYN 重传一次。现场观感就是"刚点读的时候卡一下，后面很快"；</li>
+<li>⚠️ <strong>对"上千台设备"这个目标要有预期</strong>：按现在的架构，N 台设备 = N 个 TCP 嗅探线程 + N 个<br />
+   Npcap 句柄，且每包 O(N) 次回调。30 台约 150 线程还很轻松，但 500~1000 台会到<br />
+   1500~3000 线程与同等数量的抓包句柄，Windows 与 Npcap 都吃不消。若要真上规模，<br />
+   建议把"每台一个 TCP 嗅探器"改成<strong>一个共享嗅探器 + 按目的 IP 分发</strong>（DHCP 嗅探器已经是这个模式），<br />
+   这是结构优化，<strong>本轮没动</strong>。</li>
+</ol>
+<p>累计 <strong>210 项</strong>全通过。</p>
+<h3 id="913-1024-tcp"><a class="toclink" href="#913-1024-tcp">9.13 性能改造：支撑 1024 台 TCP 设备（共享嗅探器 + 可中断停止）</a></h3>
+<p>§9.12 末尾列的"上千台不现实"是本轮要解决的问题。真机诊断确认了两个瓶颈，都已修掉。</p>
+<h4 id="1-2-npcap-2n-on"><a class="toclink" href="#1-2-npcap-2n-on">瓶颈 1：每台设备各开 2 个嗅探器（Npcap 句柄 = 2N，每包 O(N) 次回调）</a></h4>
+<p>原来 <code>CDHCPModbusServer</code> 每台设备各起：<br />
+- 1 个 <code>sniff(filter="arp")</code> 做 ARP 应答；<br />
+- 1 个 <code>sniff(filter="tcp and dst port 502")</code> 做 Modbus TCP 拦截。</p>
+<p>虚拟 IP 没绑到网卡，BPF 里不能用 <code>dst host</code>，所以每台的回调都必须先收下整包、再判断<br />
+<code>packet[IP].dst</code> 是不是自己 —— <strong>N 台设备时一个 Modbus 请求要被 N 个 Python 回调各解析一次</strong>。</p>
+<p>重构：新增 <strong><code>src/virtual_net.py</code>（<code>VirtualNetDispatcher</code>）</strong>，同接口所有设备共用极少数嗅探器：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>改造前</th>
+<th>改造后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ARP 嗅探器</td>
+<td>每台 1 个</td>
+<td>每接口 <strong>1 个</strong>，按 ARP 请求的 <code>pdst</code> 查表分发</td>
+</tr>
+<tr>
+<td>TCP 嗅探器</td>
+<td>每台 1 个</td>
+<td>每 (接口, 端口) <strong>1 个</strong>，按目的 IP 查表分发</td>
+</tr>
+<tr>
+<td>1024 台的 Npcap 句柄</td>
+<td><strong>2048</strong></td>
+<td><strong>2</strong></td>
+</tr>
+<tr>
+<td>每包回调次数</td>
+<td>O(N)</td>
+<td>O(1)（一次字典查询）</td>
+</tr>
+<tr>
+<td>设备侧</td>
+<td>各起线程</td>
+<td>只 <code>register()</code> / <code>unregister()</code></td>
+</tr>
+</tbody>
+</table>
+<p>设备侧只需提供鸭子类型的三个成员（<code>is_running</code>、<code>_sniff_stop</code>、<code>respond_arp()</code>、<code>handle_tcp_packet()</code>），<br />
+所以 <code>virtual_net.py</code> 不 import 设备类，避免循环依赖。最后一个设备注销时嗅探器自动关闭、<br />
+句柄与线程一并释放；<code>BackendAPI.stop_runtime()</code> 里还有 <code>stop_all_dispatchers()</code> 兜底。</p>
+<h4 id="2-4-1024"><a class="toclink" href="#2-4-1024">瓶颈 2：停止一台设备固定耗 ~4 秒（1024 台要一个多小时）</a></h4>
+<p><code>CDHCPClient.stop()</code> 对请求/续约线程各 <code>safe_join(timeout=2)</code>，而这两个线程用<br />
+<code>time.sleep()</code> 睡到自然醒（最长 10s）；<code>CDHCPModbusServer</code> 的监控线程同样睡 5s 再 join 6s。<br />
+于是<strong>每台设备停止固定要等 3~4 秒</strong>。</p>
+<p>修法与此前嗅探器那轮一致 —— <strong>把"睡到自然醒"换成"等一个事件，最长睡这么久"</strong>：<br />
+<code>CDHCPClient</code> 与 <code>CDHCPModbusServer</code> 各加一个 <code>_stop_event</code>，<code>stop()</code> <strong>先置位再 join</strong>，<br />
+两处睡眠改为 <code>self._stop_event.wait(...)</code>。真机实测 <strong>100 台停止 324.7s → 3.9s（快 83 倍）</strong>。</p>
+<h4 id="discover-xidrfc-2131-41"><a class="toclink" href="#discover-xidrfc-2131-41">附带修正：DISCOVER 重传复用同一 xid（RFC 2131 §4.1）</a></h4>
+<p><code>request_ip()</code> 原来每次重试都 <code>transaction_id += 1</code>（新 xid），而嗅探器只等 5~10 秒；<br />
+上千台同时取址时服务器应答晚到，就与注册对不上、被当成无关 OFFER 丢掉。<br />
+现在 DISCOVER 重传复用同一 xid，拿到租约后再换新。<br />
+（说明：这一条是协议正确性修正，<strong>实测并未改变下面那次"少一台"的结果</strong> ——<br />
+真实原因是测试网那段 DHCP 池只有约 1023 个可用地址。）</p>
+<h4 id="dhcp-101010x"><a class="toclink" href="#dhcp-101010x">真机实测（隔离网 <code>以太网</code>，DHCP 服务器 <code>10.10.10.x</code>）</a></h4>
+<table>
+<thead>
+<tr>
+<th>设备数</th>
+<th>取租约</th>
+<th>Modbus 读</th>
+<th>延迟中位</th>
+<th>P90</th>
+<th>嗅探器</th>
+<th>线程</th>
+<th>停止+删除</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>30（改造前）</td>
+<td>30/30</td>
+<td>90/90</td>
+<td><strong>88 ms</strong></td>
+<td>1311 ms</td>
+<td>60</td>
+<td>153</td>
+<td>—</td>
+</tr>
+<tr>
+<td>30</td>
+<td>30/30</td>
+<td>90/90</td>
+<td><strong>15 ms</strong></td>
+<td>29 ms</td>
+<td><strong>2</strong></td>
+<td>94</td>
+<td>—</td>
+</tr>
+<tr>
+<td>100</td>
+<td>100/100</td>
+<td>300/300</td>
+<td><strong>16 ms</strong></td>
+<td>32 ms</td>
+<td><strong>2</strong></td>
+<td>304</td>
+<td><strong>3.9 s</strong></td>
+</tr>
+<tr>
+<td>200</td>
+<td>200/200</td>
+<td>400/400</td>
+<td>31 ms</td>
+<td>42 ms</td>
+<td>2</td>
+<td>604</td>
+<td>1.9 s</td>
+</tr>
+<tr>
+<td>300</td>
+<td>300/300</td>
+<td>300/300</td>
+<td><strong>16 ms</strong></td>
+<td>31 ms</td>
+<td>2</td>
+<td>904</td>
+<td>3.7 s</td>
+</tr>
+<tr>
+<td>500</td>
+<td>500/500</td>
+<td>500/500</td>
+<td><strong>16 ms</strong></td>
+<td>32 ms</td>
+<td>2</td>
+<td>1504</td>
+<td>1.6 s</td>
+</tr>
+<tr>
+<td><strong>1024</strong></td>
+<td><strong>1024/1024</strong></td>
+<td><strong>1024/1024</strong></td>
+<td><strong>16~40 ms</strong></td>
+<td>40~67 ms</td>
+<td><strong>2</strong></td>
+<td>3077</td>
+<td><strong>6.7~8.1 s</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>延迟不再随设备数上升</strong>（30 台 88ms → 1024 台 16~40ms），O(N) 开销消除；</li>
+<li><strong>两个 DHCP 服务器到位后，1024 台连续两次跑通 1024/1024</strong>（取址 18s / 167s，读 1024/1024 全对）；</li>
+<li>TCP 分发计数 <code>seen == hit</code>（1024 台时 5088/5088、5092/5092），证明无重复回调；</li>
+<li>清掉网卡 ARP 缓存后重读仍全部正确、<code>arp_hit</code> 正常增长 → 共享 ARP 应答器工作正常；</li>
+<li>工作集：300 台 133 MB、1024 台 260 MB（基线 79 MB）；</li>
+<li>停止后只剩 <code>_sniff_loop</code> / <code>_flush_loop</code> 两个设计常驻线程，无残留。</li>
+</ul>
+<h4 id="test_optimizationspytest_dhcp_sniffer_lifecycle-199-210"><a class="toclink" href="#test_optimizationspytest_dhcp_sniffer_lifecycle-199-210">新增离线守卫（<code>test_optimizations.py::test_dhcp_sniffer_lifecycle</code> 重写，199 → 210 项）</a></h4>
+<p>12 台设备只开 2 个嗅探器（不是 24 个）、BPF 只有 <code>arp</code> 与 <code>tcp and dst port 502</code> 两条、<br />
+ARP/TCP <strong>按目的精确分发</strong>（每台只被叫一次）、未注册 IP 不误派、已停止设备不应答、<br />
+部分注销不反复开关 Npcap、最后一个注销后句柄全释放、<code>stop_all_dispatchers()</code> 兜底、<br />
+无残留 <code>vnet-*</code> 线程；另加"睡眠可被停止信号立刻打断"与"stop() 先置信号再发 RELEASE"两条。</p>
+<h4 id="_1"><a class="toclink" href="#_1">仍未解决的</a></h4>
+<ul>
+<li><strong>3N 个设备线程</strong>（1024 台 = 3072 线程，句柄 6358）。实测能跑通，但要再上一个量级<br />
+  就得把 request/renew 合并为一个循环、把 monitor 收进共享调度器（3N → N）。<strong>本轮未动</strong>。</li>
+<li><strong>单个 TCP 嗅探线程串行处理所有设备的流量</strong>，这已取代句柄数成为新的天花板；<br />
+  1024 台 35ms 尚可，更多设备需要按端口/哈希分片多个嗅探器。</li>
+</ul>
+<p>累计 <strong>210 项</strong>全通过。</p>
+<h3 id="914-release2026-09"><a class="toclink" href="#914-release2026-09">9.14 产物输出目录固定到交付根 <code>Release/</code>（2026-09 追加）</a></h3>
+<p>以前打包产物落在<strong>源码树里</strong>的 <code>source/dist/</code>（PyInstaller 的默认 distpath），交付时还得手工把 exe<br />
+拷到交付根——既容易漏拷，也让"源码树"和"交付物"混在一起。本轮把输出位置固化下来：</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>改前</th>
+<th>改后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输出目录</td>
+<td><code>source/dist/</code>（PyInstaller 默认，相对 cwd）</td>
+<td><strong><code>&lt;交付根&gt;/Release/</code></strong>（<code>build_release.py</code> 显式传 <code>--distpath</code>）</td>
+</tr>
+<tr>
+<td>onefile 产物</td>
+<td><code>source/dist/CM941Sim_v&lt;版本&gt;.exe</code></td>
+<td><code>Release/CM941Sim_v&lt;版本&gt;.exe</code></td>
+</tr>
+<tr>
+<td>onedir 产物</td>
+<td><code>source/dist/CM941Sim/CM941Sim_v&lt;版本&gt;.exe</code> + <code>_internal/</code></td>
+<td><code>Release/CM941Sim/CM941Sim_v&lt;版本&gt;.exe</code> + <code>_internal/</code></td>
+</tr>
+<tr>
+<td>中间产物</td>
+<td><code>source/build/</code></td>
+<td>不变（<code>--workpath</code> 仍指 <code>source/build</code>，可随时删）</td>
+</tr>
+<tr>
+<td>清理范围</td>
+<td><code>source/build</code>、<code>source/dist</code></td>
+<td><code>source/build</code>、<code>Release/</code>（并顺手清掉遗留的 <code>source/dist</code>）</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>scripts/build_release.py</code>：新增 <code>DELIVER_ROOT = dirname(ROOT)</code> 与固定 <code>RELEASE_DIR</code>；新增 <code>--outdir</code><br />
+  仅作调试逃生口。重建<strong>同一版本</strong>时先删掉 <code>Release/</code> 下的同名旧产物，避免改名工具因"目标已存在"<br />
+  拒绝覆盖，因此 <code>--no-clean</code> 增量打包也能反复跑。</li>
+<li><code>scripts/clean_build.py</code>：清理目标改为"源码树 <code>build/</code> + 交付根 <code>Release/</code>"，并保留对旧 <code>dist/</code> 的清理。</li>
+<li><code>scripts/copy_manual.py</code>、<code>scripts/build_release.bat</code>、<code>scripts/tools/rename_exe_version.bat</code>：路径基准同步；<br />
+  改名 bat 自动选 <code>Release\</code>（onefile）还是 <code>Release\CM941Sim\</code>（onedir）。</li>
+<li>交付根布局由此固定为：<code>Release/</code>（产物）+ <code>source/</code>（源码树）+ <code>.venv/</code>（构建环境）+ 说明文档与留档文件。</li>
+</ul>
+<p><strong>验证</strong>：<code>python scripts\build_release.py --onefile</code> 一次通过 —— PyInstaller 的 "Build complete"<br />
+直接报 <code>...\CM941Sim\Release</code>，改名工具把 <code>Release\CM941Sim.exe</code> 规范成<br />
+<code>Release\CM941Sim_v1.0.0.exe</code>（16.8 MB）；双击出界面（标题 <code>CM941Sim 设备管理器 v1.0.0</code>，启动约 1.1 s）；<br />
+离线回归 <strong>210 项</strong>仍全绿。</p>
+<h3 id="915-2026-09"><a class="toclink" href="#915-2026-09">9.15 顺手修掉：离线测试对调用者环境的隐藏依赖（2026-09 追加）</a></h3>
+<p><code>test_optimizations.py</code> 里有 4 处"子进程探针"（后端独立导入、分层守卫、GUI 资源解析、<br />
+GUI 冷启动冒烟），套路都是"子进程 stdout 重定向到文件 → 父进程按 UTF-8 读回"。但子进程写文件时<br />
+用的是<strong>系统默认编码</strong>（中文 Windows = GBK），而探针要打印 <code>使用手册.html</code>、<code>xml文件信息</code><br />
+这类中文路径，于是只要<strong>父进程环境里没有</strong> <code>PYTHONIOENCODING=utf-8</code>，读回时就抛</p>
+<pre><code>UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd3 in position 81: invalid continuation byte
+</code></pre>
+<p>测试直接崩在 <code>test_layout</code>（在 cmd 里直接 <code>python tests\test_optimizations.py</code> 就会踩到）。<br />
+之前几轮验证都在 shell 里预设了 <code>PYTHONIOENCODING=utf-8</code>，把它盖住了——属于"验证方式掩盖缺陷"。</p>
+<ul>
+<li><strong>修法</strong>：新增 <code>probe_env()</code>，给 4 处探针子进程显式设置 <code>PYTHONIOENCODING=utf-8</code><br />
+  与 <code>PYTHONUTF8=1</code>；测试结果不再依赖调用者的 shell 环境（读取侧仍保持严格 UTF-8，<br />
+  将来真出现编码回归会立刻暴露，而不是被 <code>errors='replace'</code> 悄悄吞掉）。</li>
+<li><strong>验证</strong>：<code>Remove-Item Env:\PYTHONIOENCODING</code> 后运行 → <strong>210 项仍全通过</strong>。</li>
+</ul>
+<h3 id="916-p0-v1012026-09"><a class="toclink" href="#916-p0-v1012026-09">9.16 代码审查轮的三个遗留修复 + 补上 P0 守卫 + 版本升到 v1.0.1（2026-09 追加）</a></h3>
+<p>背景：同事用 AI 跑了一轮代码审查（见 <code>代码审查.md</code>），修掉 50+ 处（P0 全部、P1/P2 大部分），<br />
+但那一轮<strong>没有补任何回归测试</strong>、也没重新打包 —— 交付根 <code>Release/</code> 里的 exe 还停在修复之前。<br />
+本节处理"未修遗留"里风险最低、收益最明确的三条，并把这轮的账记上。</p>
+<p><strong>1. 先分帧、再判上限（<code>modbus_framing.py</code>）</strong></p>
+<p>原来的顺序是"缓存超过 <code>max_buffer</code>(4096) → 清空并计数 → 返回空"，即<strong>先判上限再分帧</strong>：<br />
+主站把上百个请求管道化一次发来时，缓冲区里<strong>已成帧的合法请求会被一起扔掉</strong>，主站侧表现为成批超时。<br />
+现在改成先分帧（合法帧一律吐出），只有"逐字节重同步都找不到帧头"的病态尾巴才按预算丢弃：</p>
+<ul>
+<li>单次 <code>feed</code> 的逐字节重同步有预算（= <code>max_buffer</code>），超出则一次性丢掉前面、只留可能构成一帧的<br />
+  尾巴（<code>MAX_FRAME_BYTES = 261</code>），避免病态输入把 CPU 拖成 O(n²)；</li>
+<li>出口再加一道"尾巴不得超上限"的兜底。</li>
+</ul>
+<p><strong>2. 模式2 批量创建加"连续失败上限"（<code>sim_gui.py</code>）</strong></p>
+<p><code>_add_ip_to_interface</code> 失败通常不是"这个地址不行"，而是整条链路不行（最典型：没以管理员身份运行）。<br />
+原来失败只记日志并 <code>offset += 1</code>，于是循环会一路推进到子网广播地址才退出 —— /8 子网要迭代上千万次、<br />
+写同样多行日志，界面直接卡死。现在<strong>连续 5 次失败即中止</strong>，日志与进度文案都如实写明"已中止（成功 N/M）"。</p>
+<p><strong>3. 无连接导出的内存视图（<code>CDHCPModbusServer.py</code>）</strong></p>
+<p><code>export_to_xml</code> 在设备没运行（无连接）时用的是一块<strong>写死 1024 字节</strong>的临时内存，而属性偏移从<br />
+41001 起就需要 2000+ 字节 —— 越界读出来只能是空，于是"没启动的设备"导出的 XML 属性全是空的<br />
+（XML 配置的设备同样中招）。现在抽成纯函数 <code>build_export_memory(mem, address_maps)</code>：</p>
+<ul>
+<li>服务端已有配置内存就<strong>直接用它</strong>（<code>self.mem</code> 才是设备的真实配置值）；</li>
+<li>缺的类型按 <code>_export_memory_size()</code> 补临时内存，尺寸跟着地址映射的最大地址走。</li>
+</ul>
+<p><strong>4. 补上这轮 P0 的离线守卫（210 → 220 项）</strong></p>
+<p>新增 <code>tests/test_optimizations.py::test_review_p0_guards()</code>，10 项全部离线可跑（不需要 scapy/管理员）：<br />
+分帧顺序、病态垃圾流仍有界、FC16 响应帧形状、ERROR 立刻落盘、<code>clear_devices</code> 走完整停止流程（端口可重绑）、<br />
+<code>read_memory</code> count=0 不清内存且未知类型前置报错、内存尺寸未变不动数据 / 变大保留交集、无连接导出内存尺寸、<br />
+有已配置内存时直接复用。</p>
+<p><strong>5. 版本 v1.0.0 → v1.0.1</strong></p>
+<p>这轮的 P0 修复与上述三条都没进过交付物，<code>Release/</code> 里的 exe 早于所有修复。版本升到 <strong>v1.0.1</strong> 并重打包：<br />
+<code>src/version.py</code> 的 <code>APP_VERSION</code> 与 <code>sim_gui.py</code> 模块 docstring 里的版本字面量<strong>必须同步改</strong><br />
+（后者是 <code>tools/exe_version_rename.py</code> 从 exe 内嵌字节码里识别版本的依据；不同步会导致打包脚本按<br />
+<code>v1.0.1</code> 找文件、命名工具却产出 <code>v1.0.0</code>）。</p>
+<p>验证：<code>python tests\test_optimizations.py</code> → <strong>220 项全通过</strong>；<code>python scripts\build_release.py --onefile</code><br />
+→ <code>Release\CM941Sim_v1.0.1.exe</code>，双击出界面（标题 <code>CM941Sim 设备管理器 v1.0.1</code>）。</p>
+<h3 id="917-memory_config-2026-09"><a class="toclink" href="#917-memory_config-2026-09">9.17 内存配置容错：部分/畸形 memory_config 不再让设备"没有内存"（2026-09 追加）</a></h3>
+<p>写 §9.16 的守卫时踩到的新问题：<code>core/memory_service.py::init_device_memory</code> 用<br />
+<code>memory_config[mem_type]['count']</code> / <code>['value']</code> <strong>直接下标</strong>取配置，而这整段方法体在自己的<br />
+<code>try/except</code> 里。于是一旦配置缺某个类型（或条目是 None、缺 <code>count</code>/<code>value</code>），KeyError 被自己<br />
+吞掉 —— 调用方只看到一行 <code>初始化设备内存失败: &lt;设备名&gt;, 错误: 'coils'</code>，而<strong>设备内存已经停在<br />
+空字典上</strong>，之后表现为 <code>write_memory</code> 报"设备 <id> 没有 holdreg 内存"这类难定位的错。</p>
+<p>什么时候会踩到：</p>
+<ul>
+<li>从<strong>旧版本</strong>保存的 <code>cm941sim_cm941sim_devices.json</code> 恢复设备（当时的配置结构可能不完整）；</li>
+<li>任何只传<strong>部分</strong>内存配置的调用方（例如只关心 <code>holdreg</code> 的脚本）。</li>
+</ul>
+<p>修法（不改语义，只补容错）：</p>
+<ul>
+<li>每种类型先取 <code>cfg = memory_config.get(mem_type)</code>，不是字典就按 <code>{}</code> 处理，再用<br />
+<code>cfg.get('count', 0)</code> / <code>cfg.get('value', 0)</code> 取值并 <code>int()</code> 归一 → 缺类型 = 数量 0（那类内存是<br />
+<strong>空 bytearray</strong>，而不是"键根本不存在"）；</li>
+<li><code>memory_config</code> 本身不是字典时按全空处理；</li>
+<li>缺类型时记一条<strong>警告</strong>（列出缺了哪几类），让调用方看得见，而不是留给后面的读写路径去报错；</li>
+<li>XML 地址映射改从 <code>cfg</code> 取（仍保留"引用同一个地址列表"的原语义），<code>struct.pack</code> 提到循环外。</li>
+</ul>
+<p><strong>新增 3 项离线守卫</strong>（220 → 223）：<code>test_memory_config_tolerance()</code> —— 部分配置不再整台设备空内存、<br />
+部分配置的设备能启动并读写（原来这一步就抛"没有 holdreg 内存"）、畸形条目（None / 缺 count / 缺 value）<br />
+按 0 处理且不崩。</p>
+<p>验证：<code>python tests\test_optimizations.py</code> → <strong>223 项全通过</strong>；重打包 <code>Release\CM941Sim_v1.0.1.exe</code><br />
+（沿用同一版本号：v1.0.1 尚未对外交付，本轮修复并入同一个交付构建）。</p>
+<h3 id="918-http-ip-v1022026-09"><a class="toclink" href="#918-http-ip-v1022026-09">9.18 第三轮收口：HTTP 脱敏、IP 登记表落盘、退出清理并行 + 版本 v1.0.2（2026-09 追加）</a></h3>
+<p>复核第二轮审查（§9.16/§9.17 之后那一批）时发现三个口子，本轮补齐。</p>
+<p><strong>1. HTTP 适配器不再回显内部异常文本（<code>adapters/http_api.py</code>）</strong></p>
+<p><code>core/rpc.py</code> 已做脱敏（<code>internal_error</code> 只回"内部错误，详见日志"，堆栈只进日志），但同一契约的<br />
+另一个传输层还在用 <code>f'{type(e).__name__}: {e}'</code> 把异常原文回给客户端 —— 两个传输层口径不一致。<br />
+现在把文案抽成 <code>core/rpc.py</code> 的 <code>INTERNAL_ERROR_MESSAGE</code>，两边<strong>共用同一份</strong>（防止以后再漂移），<br />
+http_api 的两处 <code>internal_error</code> 分支都改成"完整信息进日志、响应只给通用文案"。</p>
+<p><strong>2. 网卡 IP 归属登记表落盘（<code>core/network_service.py</code>）</strong></p>
+<p>登记表原来只在内存里：重启后 <code>was_ip_added</code> 全变 False，上次会话 netsh 加过的 IP 就"无人认领"——<br />
+删设备与退出清理都不敢动它（怕误删用户手工配的），只能永远留在网卡上静默累积。<br />
+现在落盘到 <code>cm941sim_added_ips.json</code>（与设备清单/日志同目录，原子写：先写 <code>.tmp</code> 再 <code>os.replace</code>），<br />
+启动时读回；文件缺失/损坏一律按"空"处理并记一条日志，绝不抛异常。</p>
+<p><strong>3. 退出清理并行化 + 失败项保留（<code>core/api.py</code>）</strong></p>
+<p>原来串行逐个 <code>netsh</code>（每个 IP 一次 subprocess、超时 30s，且跑在 Tk 主线程上），几百个静态 IP<br />
+会让退出界面卡很久；而且<strong>无论成败都清空登记表</strong>，失败项从此不再重试。现在：</p>
+<ul>
+<li>有界线程池并行移除（<code>max_workers=min(8, N)</code>）；</li>
+<li><strong>只对真正移除成功的项取消登记</strong>，失败的留在登记表里（已落盘），下次退出或删设备时还能重试；</li>
+<li>单个 IP 抛异常不影响其余项；日志汇总"成功 N，失败 M，用时 X s"。</li>
+</ul>
+<p><strong>新增 5 项离线守卫（229 → 234）</strong></p>
+<p><code>test_review_round3_guards()</code>：http <code>internal_error</code> 不回显异常文本（行为）+ 共享文案静态防漂移、<br />
+登记表跨重启保留、登记表损坏按空处理不炸、退出清理并行尝试全部且只取消登记成功的。<br />
+另修了一条旧守卫的过时断言：<code>test_review_round2_guards</code> 里"清理后登记表必须为空"与新语义<br />
+（失败项保留）冲突，且它的桩没模拟"成功才取消登记"的真实契约，已按新契约改写。</p>
+<p><strong>版本 v1.0.1 → v1.0.2</strong>：v1.0.2 是<strong>第一个同时包含</strong>"审查轮 P0 修复 + 三条遗留 + 两轮收口"的交付构建<br />
+（v1.0.1 只包含到第一轮收口）。</p>
+<p>验证：<code>python tests\test_optimizations.py</code> → <strong>234 项全通过</strong>；<code>python scripts\build_release.py --onefile</code><br />
+→ <code>Release\CM941Sim_v1.0.2.exe</code>，双击出界面（标题 <code>CM941Sim 设备管理器 v1.0.2</code>）。</p>
+<h3 id="919-v1032026-09"><a class="toclink" href="#919-v1032026-09">9.19 第四轮复核与版本 v1.0.3（2026-09 追加）</a></h3>
+<p><strong>复核范围</strong>：另一路 Claude Code 会话在 14:40–14:51 与 15:35–15:36 两批落地的改动<br />
+（我在 15:21–15:25 修完自己的三项后，它又补了注释、测试与文档）。</p>
+<p><strong>本轮核实并确认（含我此前判断的更正）</strong>：</p>
+<ul>
+<li><strong>DHCP 单槽事务竞态</strong>：<code>_txn_lock</code> 把整个事务（清事件→注册→发送→等响应→注销）串行化，<br />
+  XID 自增也在锁内（<code>CDHCPModbusServer.py:502-508 / 541 / 723-731</code>）。我在 12:0x 复核时说它<br />
+  "仍未处理、建议先加观测"，那是它 14:44 修复<strong>之前</strong>的状态 —— 现已闭环，更正。</li>
+<li><strong><code>memory_service.py:51</code> 连接锁未暴露</strong>：两个服务器类都新增了 <code>snapshot_connections()</code>，<br />
+<code>memory_service</code> 改为优先取锁内快照（旧 <code>conn_lock</code> 路径降为回退）。</li>
+<li><strong>批量"覆盖导入"残留网卡 IP</strong>：随 <code>clear()</code> 重写（逐台 <code>_delete_device</code>）一并解决。</li>
+<li><strong>启动对账 <code>reconcile_added_ips(extra_keep=)</code></strong>（<code>core/api.py:999</code>）：被设备/保存清单引用的 IP 保留、<br />
+  网卡上已消失的登记残留 prune、网卡上仍在但无人引用的孤儿移除、<code>ip_exists_on_interface()</code> 查询失败<br />
+  （返回 None）时保守保留 —— 这是对 §9.18 登记表落盘的进一步加固（落盘表可能因外部改动而失真，<br />
+  这正是我上一轮留下的隐患）。</li>
+<li><strong>rpc 错误码统一为字符串</strong>：<code>'不存在'</code> 的 ValueError → <code>'not_found'</code>，不再混用数值码 -32004。</li>
+<li><strong>日志目录被外部删除后的自愈</strong>：写日志时自动重建目录（<code>sim_logger.py:259</code>）。</li>
+</ul>
+<p><strong>测试规模 234 → 237</strong>：新增 <code>test_review_round4_guards()</code> 3 项，覆盖上面三条新特性。</p>
+<p><strong>版本 v1.0.2 → v1.0.3</strong>：v1.0.3 与 v1.0.2 在<strong>运行行为上等价</strong>（构建之后源码只多了一行注释改写；<br />
+测试与文档改动不进 exe），重打包的目的是让交付物与当前源码树一一对应、版本号与内容对齐。</p>
+<p>验证：<code>python tests\test_optimizations.py</code> → <strong>237 项全通过</strong>；<code>python scripts\build_release.py --onefile</code><br />
+→ <code>Release\CM941Sim_v1.0.3.exe</code>，双击出界面（标题 <code>CM941Sim 设备管理器 v1.0.3</code>）。</p>
+<h3 id="920-dhcp-ip-2026-09-15"><a class="toclink" href="#920-dhcp-ip-2026-09-15">9.20 真机尝试暴露的问题：DHCP 网卡上加静态 IP 会顶掉租约地址（2026-09-15 追加）</a></h3>
+<p><strong>现象</strong>：在测试机上"添加从站地址"连续失败，日志里只有 <code>添加IP地址失败:</code>（后面一片空白），<br />
+最后一条是 <code>连续 5 次添加 IP 失败，已停止创建（成功 0/5）—— 请确认程序以管理员身份运行后重试</code>。</p>
+<p><strong>两个原因</strong>：</p>
+<ol>
+<li><strong>程序没有以管理员身份运行</strong>。exe 的 UAC 清单是 <code>asInvoker</code>（不会自动提权），而<br />
+<code>netsh interface ip add address</code> 需要管理员权限。日志里看不到原因，是因为<br />
+<code>add_ip_to_interface</code> 只记了 <code>stderr</code>，而 netsh 把原因写在 <strong>stdout</strong> —— 这是真缺陷，已修：<br />
+   add/remove 失败都记 <code>rc=… out=… err=…</code>。</li>
+<li><strong>在 DHCP 网卡上加静态 IP 会把租约地址顶掉</strong>（定位时实测）：在 <code>以太网</code>（<code>10.10.10.102/16</code>，<br />
+   由 CM941 的 DHCP 下发）上执行 <code>netsh add address … 10.10.10.4</code> 后，网卡只剩 <code>10.10.10.4</code>；<br />
+   把这条静态地址删掉后，网卡变成 <code>169.254.x</code>（APIPA）——<strong>等于与测试段失联</strong>。<br />
+   恢复：<code>netsh interface ip set address name="以太网" source=dhcp</code> + <code>ipconfig /renew "以太网"</code>。<br />
+   （定位过程中确实发生过一次，已按此恢复并验证 <code>ping 10.10.10.2</code> 通。）</li>
+</ol>
+<p><strong>结论</strong>（已写进《真机回归清单》§1 第 8/9 条）：模式2（静态设备）必须<strong>以管理员身份运行</strong>，<br />
+并且应先把测试网卡地址<strong>固定成静态</strong>、静态设备地址<strong>避开被测网关的 DHCP 池</strong>。</p>
+<p><strong>本轮改动</strong>：</p>
+<ul>
+<li><code>core/network_service.py</code>：新增 <code>interface_uses_dhcp()</code>（PowerShell <code>Get-NetIPInterface … .Dhcp</code>，<br />
+  取不到返回 None）；add/remove 失败日志带 <code>rc/out/err</code>。</li>
+<li><code>core/api.py</code>：门面暴露 <code>interface_uses_dhcp()</code>。</li>
+<li><code>core/rpc.py</code>：新增 <code>system.interface_dhcp</code>（HTTP / 未来 Web 前端也能查）。</li>
+<li><code>sim_gui.py</code>：<strong>确认网卡时</strong>若该网卡是 DHCP 获取地址 → 弹窗提示（并写日志）；模式2 开始前再记一条警告。<br />
+  DHCP 虚拟设备（模式 1/3）不受影响。</li>
+<li>新增 3 项守卫（237 → 240）：判定函数取值与容错、rpc 暴露、GUI 提示防回归。</li>
+</ul>
+<p><strong>版本 v1.0.3 → v1.0.4</strong>：交付物 <code>Release\CM941Sim_v1.0.4.exe</code>。</p>
+<h3 id="921-v104-dhcp-vs-2026-09-15"><a class="toclink" href="#921-v104-dhcp-vs-2026-09-15">9.21 修掉 v1.0.4 里"DHCP 判定"的真机失效（枚举名 vs 数字）（2026-09-15 追加）</a></h3>
+<p>v1.0.4 新增的"确认网卡时提示该网卡是 DHCP 获取地址"<strong>在真机上没有生效</strong>，日志里还多出一条假失败：</p>
+<pre><code>[17:11:52] 查询网卡是否 DHCP 失败: 非预期输出 'Disabled'
+</code></pre>
+<p>原因：<code>(Get-NetIPInterface -InterfaceAlias '以太网' -AddressFamily IPv4).Dhcp</code> <strong>直接取属性</strong><br />
+输出的是枚举<strong>名字</strong> <code>Enabled</code> / <code>Disabled</code>；而我当初探这个接口时用的是<br />
+<code>… | Select-Object InterfaceAlias,Dhcp | ConvertTo-Json</code>，JSON 会把枚举渲染成<strong>数字</strong> <code>1</code><br />
+—— 于是解析被我写成只认 <code>'0'/'1'</code>，真机上永远落进"非预期输出"分支：返回 None（提示不弹），<br />
+日志里多一条让人以为"操作失败"的记录。</p>
+<p>修法：两种写法都认（<code>1 / Enabled / True</code> → True；<code>0 / Disabled / False</code> → False），<br />
+只有真正非预期的输出才记日志。</p>
+<p><strong>更要紧的是把这个教训守住</strong>：原守卫是用 <code>'1'/'0'</code> 打桩的，等于把我的错误假设固化成了"通过"——<br />
+测试绿着，功能在真机上是死的。现在守卫的用例直接用<strong>真机实测的</strong> <code>'Enabled'/'Disabled'</code>，<br />
+并额外用真机调用复核：<code>以太网</code>（已设静态）→ <code>False</code>，<code>WLAN</code>（DHCP）→ <code>True</code>。</p>
+<p><strong>版本 v1.0.4 → v1.0.5</strong>：仅此一处修复 + 守卫更新，交付物 <code>Release\CM941Sim_v1.0.5.exe</code>。</p>
+<h3 id="922-gui-tcltk-gui-2026-09-15"><a class="toclink" href="#922-gui-tcltk-gui-2026-09-15">9.22 GUI 原生崩溃（Tcl/Tk）与两条应对：崩溃仪表 + 无 GUI 批量通道（2026-09-15 追加）</a></h3>
+<p><strong>现象</strong>：创建静态设备到 <strong>30 台</strong>（<code>10.10.10.4</code>–<code>.33</code>）时程序<strong>闪退</strong>。Windows 事件日志：</p>
+<pre><code>Application Error  17:19:06
+  Faulting application: CM941Sim_v1.0.5.exe, version 1.0.5.0
+  Faulting module:      tcl9tk90.dll, version 9.0.2.4
+  Exception code:       0xc0000005（访问违例）
+</code></pre>
+<p>即：<strong>崩在 Tcl/Tk 原生代码里</strong>，不是 Python 层异常。应用日志因为进程被直接带走（5s 定时刷盘的<br />
+缓冲丢失）只留下"系统启动成功/网卡已确认"两行；退出清理与设备清单保存都没跑到，<br />
+网卡上残留 30 个静态 IP（已按登记表清理干净）。</p>
+<p><strong>关于原因的诚实交代</strong>：起初怀疑"工作线程调用 <code>root.after</code> 触碰 Tk"（代码里确实到处是这种写法：<br />
+设备状态、日志 UI 回调、批量线程、状态刷新）。但两次压测（20 线程×300 条、30 线程×400 条并发日志<br />
+全经 <code>root.after</code>）<strong>都没能复现</strong>，所以这只能算嫌疑，<strong>不是结论</strong>。真正的机理需要下一次崩溃的现场。</p>
+<p><strong>本轮做了两件事</strong>：</p>
+<ol>
+<li><strong>崩溃仪表（<code>src/crash_guard.py</code>，GUI 启动早期安装）</strong> —— 让下次崩溃一定留证据：</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>机制</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faulthandler</code>（写 <code>&lt;日志目录&gt;\cm941sim_crash.log</code>，all_threads）</td>
+<td>原生崩溃时转储<strong>所有线程的 Python 栈</strong>：谁在什么位置进的 Tk</td>
+</tr>
+<tr>
+<td><code>sys.excepthook</code> / <code>threading.excepthook</code></td>
+<td>主线程与工作线程的未捕获异常（窗口程序里原来完全看不见）</td>
+</tr>
+<tr>
+<td><code>root.report_callback_exception</code></td>
+<td><strong>Tk 事件回调里的异常</strong>（原来静默丢弃）</td>
+</tr>
+</tbody>
+</table>
+<p>另外给模式2 批量创建加了"进度面包屑"（每 10 台记一条 <code>模式2创建进度: 已成功 N/M</code>），<br />
+   崩溃时日志能直接看出走到第几台。</p>
+<ol start="2">
+<li><strong>无 GUI 批量通道（<code>scripts/bulk_static_devices.py</code>）</strong> —— GUI 崩了也能继续压测：<br />
+   直接用 <code>core.api.BackendAPI</code>（与 GUI 同一套后端，<strong>不 import tkinter</strong>）加 IP → 建设备 →<br />
+   全部启动 → 挂住；退出（或 <code>--cleanup</code>）走后端登记表清理网卡 IP。</li>
+</ol>
+<p><code>bat
+   :: 干跑看计划（不动网卡、不建设备）
+   .venv\Scripts\python.exe scripts\bulk_static_devices.py --start 10.10.11.10 --count 100 --dry-run
+   :: 真跑（管理员；网卡先设静态；IP 避开 DUT 的 DHCP 池）
+   .venv\Scripts\python.exe scripts\bulk_static_devices.py --start 10.10.11.10 --count 100 --iface 以太网 --start-all --hold
+   :: 清理（崩溃后也能用，读登记表）
+   .venv\Scripts\python.exe scripts\bulk_static_devices.py --cleanup</code></p>
+<p><strong>新增 4 项守卫（240 → 244）</strong>：崩溃仪表装上 faulthandler 且日志落在日志目录、未捕获异常<br />
+写进崩溃日志、接管 Tk 回调异常、无 GUI 批量通道不 import tkinter 且 IP 规划/校验正确。</p>
+<p><strong>版本 v1.0.5 → v1.0.6</strong>：交付物 <code>Release\CM941Sim_v1.0.6.exe</code>。</p>
+<p><strong>仍未解决</strong>：崩溃的<strong>根因未定位</strong>（缺现场）。拿到 <code>cm941sim_crash.log</code> 后按栈定位；<br />
+若确认是 Tk 9 的问题，备选方案是换 Python 3.12 + Tk 8.6 重打包（老交付版即此组合，现场跑了数月无此问题）。</p>
+<h3 id="923-dad-2026-09-15"><a class="toclink" href="#923-dad-2026-09-15">9.23 真机批量失败的根因：DAD（重复地址检测）窗口 + 三处修复（2026-09-15 追加）</a></h3>
+<p><strong>现象</strong>：<code>scripts/bulk_static_devices.py</code> 批量加 IP 全部成功（<code>加 IP 40</code>），但<strong>每台设备启动都失败</strong>：</p>
+<pre><code>ERROR: 设备启动失败: 10.10.11.10:502 绑定端口失败 ... [WinError 10049]
+       The requested address is not valid in its context
+</code></pre>
+<p><strong>根因（实测确认）</strong>：<code>netsh interface ip add address</code> 成功后，地址先进入 <strong><code>Tentative</code></strong><br />
+（Windows 的 DAD：默认 3 次重复地址检测），<strong>这期间不能 bind</strong>。脚本"加完立刻启动"正好撞进这个<br />
+1~3 秒的窗口。对照实验：</p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>加完地址后的状态</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DAD Transmits = 3</code>（默认）</td>
+<td><code>Tentative</code></td>
+<td>bind 报 10049</td>
+</tr>
+<tr>
+<td><code>dadtransmits=0</code></td>
+<td><code>Preferred</code></td>
+<td>连加 5 个地址，5/5 bind 成功</td>
+</tr>
+</tbody>
+</table>
+<p><strong>一劳永逸的设置</strong>（测试网卡，管理员）：</p>
+<pre><code class="language-bat">netsh interface ipv4 set interface &quot;以太网&quot; dadtransmits=0 store=persistent
+</code></pre>
+<p><strong>三处修复（本轮）</strong>：</p>
+<ol>
+<li><code>core/network_service.py</code>：新增 <code>addr_state()</code> / <code>wait_addr_preferred()</code>；<br />
+<code>add_ip_to_interface()</code> 在 netsh 成功后<strong>等地址变 Preferred</strong>（默认最多 5s，查不出来则不阻塞）<br />
+   再返回 —— GUI 的模式2 因此不再"加完就启动"。</li>
+<li><code>core/network_service.py</code>：登记表保存 <code>os.replace</code> 会偶发 <code>[WinError 5] Access is denied</code><br />
+   （杀软/索引器占用），改为<strong>重试 5 次 + 退化为直写</strong>，避免登记表丢失导致 <code>--cleanup</code> 清不准。</li>
+<li><code>scripts/bulk_static_devices.py</code> 重构为四阶段：<strong>加 IP → 等全部 Preferred → 建设备 → 启动</strong>，<br />
+   启动前做 <strong>DAD 自检</strong>（≠0 就打印那一行命令，<code>--dad0</code> 可自动设置），并且<br />
+<strong>Ctrl+C 也走 <code>finally</code> 清理</strong>（原来直接抛 traceback、把 42 个 IP 留在网卡上）。</li>
+</ol>
+<p><strong>新增 3 项守卫（244 → 247）</strong>：DAD 等待函数的四种情形（Preferred 立即放行 / 轮询到 Preferred /<br />
+超时 False / 查不到 None）、登记表保存重试后仍落盘、批量脚本含 DAD 自检与 Ctrl+C 清理。</p>
+<p><strong>版本 v1.0.6 → v1.0.7</strong>：交付物 <code>Release\CM941Sim_v1.0.7.exe</code>。</p>
+<h3 id="924-gui-tcl-2026-09-15"><a class="toclink" href="#924-gui-tcl-2026-09-15">9.24 GUI 原生崩溃的根因与修复：跨线程 Tcl 访问（2026-09-15 追加）</a></h3>
+<p><strong>崩溃仪表抓到了现场</strong>（v1.0.7，<code>Release\cm941sim_crash.log</code>）：</p>
+<pre><code>Windows fatal exception: access violation
+Current thread 0x49b4:                     ← 主线程
+  tkinter\__init__.py:2834 destroy         ← 正在销毁控件
+  sim_gui.py:1036 create_devices           ← 就在&quot;创建设备&quot;流程里（销毁创建对话框）
+  tkinter\__init__.py:1625 mainloop
+
+Thread-4 (update):                          ← 工作线程
+  tkinter\__init__.py:1733 _register
+  tkinter\__init__.py:896  after            ← 同时调 root.after()
+  sim_gui.py:3740 update
+</code></pre>
+<p><strong>两个线程同时进入 Tcl 解释器</strong>：主线程在 <code>destroy()</code>，状态刷新线程在 <code>after()</code>。<br />
+PyInstaller 打包的 Tcl/Tk <strong>不是线程安全构建</strong> → 解释器状态被破坏 → <code>tcl9tk90.dll</code><br />
+访问违例（v1.0.5 与 v1.0.7 的偏移完全相同：<code>0x2a660</code>，同一 bug）。<br />
+上一轮压测没复现，是因为只压了"工作线程调 after"，没造出"after 与 destroy 并发"。</p>
+<p><strong>修复（v1.0.8）</strong>：把"工作线程 → 界面"的通道从 <code>root.after</code> 全部换成<br />
+<strong><code>queue.Queue</code> + 主线程 drain</strong>（Tkinter 唯一被认可的多线程做法）：</p>
+<ul>
+<li>新增 <code>SimGUI._ui_post(func, *args, delay=)</code>（<strong>任意线程可调</strong>，只 put 队列，不碰 Tcl）<br />
+  与 <code>SimGUI._drain_ui_queue()</code>（只在主线程跑，一次最多消费 200 条，带延迟项）；</li>
+<li><code>__init__</code> 里<strong>由主线程</strong> <code>root.after(50, self._drain_ui_queue)</code> 启动唯一一个轮询；</li>
+<li>6 处 <code>self.root.after(...)</code>（设备状态、状态刷新 ×2、日志 UI 回调、批量进度、批量完成）<br />
+  全部改写为 <code>_ui_post(...)</code>；日志 UI 回调这条尤其关键——<strong>任何线程写日志都会走它</strong>；</li>
+<li><code>_on_close</code> 里置 <code>self._ui_closing = True</code>，teardown 期间不再有人进 Tcl。</li>
+</ul>
+<p>顺带说明：新代码第一版漏了 <code>import time</code>，被 <code>test_static_names</code>（静态名字解析守卫）<br />
+当场拦住 —— 那个守卫这轮证明了价值。</p>
+<p><strong>版本 v1.0.7 → v1.0.8</strong>：交付物 <code>Release\CM941Sim_v1.0.8.exe</code>。</p>
+<blockquote>
+<p>⚠️ <strong>本节的结论后来被证明不充分</strong>：v1.0.8 把所有跨线程 Tcl 调用都改成了<br />
+<code>queue.Queue</code> + 主线程 drain，崩溃<strong>依然照旧</strong>。真相见 §9.26。<br />
+这一轮的改动本身没错（Tkinter 确实只能主线程碰），只是它不是这次崩溃的原因。</p>
+</blockquote>
+<h3 id="925-exe-v109"><a class="toclink" href="#925-exe-v109">9.25 打包自检：exe 内原生依赖必须与本机一致（v1.0.9）</a></h3>
+<p><strong>起因</strong>：v1.0.8 崩溃后查事件日志，WER 把故障模块记成<br />
+<code>tcl9tk90.dll, version: 9.0.2.4</code>，而本机 Python 的 Tcl/Tk 是 9.0.4 —— 看起来像<br />
+"打包时混进了旧版 Tcl/Tk"。于是重打包 v1.0.9，并给打包脚本加了<strong>自检</strong>，<br />
+防止这类问题再悄悄混进交付物。</p>
+<p><strong>自检做了什么</strong>（<code>scripts/build_release.py</code>）：</p>
+<ul>
+<li><code>NATIVE_CHECK_NAMES = ('_tkinter.pyd', 'tcl9tk90.dll')</code>（另含 <code>python314.dll</code>）；</li>
+<li><code>_local_native_path()</code> 定位本机 <code>C:\Python314\DLLs\</code> 下的同名文件；</li>
+<li><code>_exe_member_sha256()</code> 用 <code>PyInstaller.archive.readers.CArchiveReader</code><br />
+<strong>直接从 onefile 包里把成员读出来算 SHA256</strong>（不是看旁边的 build 目录，避免"看错文件"）；</li>
+<li><code>verify_native_deps()</code> 逐个比对，<code>main()</code> 打印 <code>[自检] ...</code>，任何一个不一致就<br />
+<strong>让打包返回 1</strong>（不产出交付物）。</li>
+</ul>
+<p><strong>实测输出</strong>：</p>
+<pre><code>[自检] _tkinter.pyd / tcl9tk90.dll / python314.dll: 与本机一致 OK
+</code></pre>
+<p><strong>顺带查出的一件事（重要）</strong>：那个 <code>9.0.2.4</code> 是<strong>误报</strong>。同一个<br />
+<code>C:\Python314\DLLs\tcl9tk90.dll</code>：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VersionInfo.FileVersion</code>（字符串）</td>
+<td><code>9.0.4</code></td>
+</tr>
+<tr>
+<td>PE <code>FIXEDFILEINFO</code>（四段数字）</td>
+<td><code>9.0.2.4</code></td>
+</tr>
+</tbody>
+</table>
+<p>WER 记的是后者。所以 v1.0.5/1.0.7/1.0.8/1.0.9 四次崩溃的<br />
+"模块版本 9.0.2.4 + 偏移 0x2a660"完全一致，<strong>不是</strong>因为版本不一致，<br />
+而是同一个 bug 每次都崩在同一处。自检留着有价值（它守的是"包内原生件与本机一致"），<br />
+但<strong>它不是这次崩溃的解</strong>。</p>
+<p><strong>版本 v1.0.8 → v1.0.9</strong>：交付物 <code>Release\CM941Sim_v1.0.9.exe</code>。</p>
+<h3 id="926-v1010"><a class="toclink" href="#926-v1010">9.26 创建对话框销毁崩溃：真正的现场与修复（v1.0.10）</a></h3>
+<p><strong>真机现象</strong>（v1.0.9，用户上报"还是崩了，现象和上面一样"）：模式2 创建 30 个设备，<br />
+日志走到 <code>模式2创建进度: 已成功 20/30</code> 之后，进程被 <code>tcl9tk90.dll</code> 打成<br />
+<code>0xC0000005</code>，偏移还是 <code>0x2a660</code>。</p>
+<p><strong>这次是怎么钉住的</strong>：</p>
+<ol>
+<li><strong>先排除打包因素</strong>：<code>CArchiveReader</code> 读出包内只有一个 <code>tcl9tk90.dll</code>，<br />
+   与本机文件 SHA256 完全相同（<code>31f625c5…</code>），且本机只有这一份 Tcl/Tk DLL ——<br />
+   "包内混进旧 DLL"不成立。</li>
+<li><strong>造出源码级复现</strong>：给 GUI 加了环境变量驱动的自检入口<br />
+   （<code>CM941SIM_SELFTEST=create2:30</code>，见下），用<strong>源码</strong>跑同一套流程：<br />
+<strong>6 轮里崩 2 轮</strong>，崩溃栈与 exe 完全一致：</li>
+</ol>
+<p><code>Windows fatal exception: access violation
+   Current thread: tkinter\__init__.py:2834 destroy
+                   sim_gui.py create_devices        ← dialog.destroy()
+   Thread-5 (update): threading wait                ← 刷新线程在等，没碰 Tcl
+   Thread-1 (_flush_loop): threading wait           ← 日志线程在等，没碰 Tcl</code></p>
+<p>§9.24 的"两个线程同时进 Tcl"这次<strong>不成立</strong>（其它线程都停在 <code>wait</code>），<br />
+   而且 v1.0.8 之后所有跨线程通道都走队列了。<strong>所以这不是并发问题</strong>，<br />
+   而是 <code>Toplevel.destroy()</code> 在"窗口正持有 grab、且刚经历长时间主线程占用<br />
+   （进度条被反复 <code>update_idletasks</code>）"这条路径上把 Tcl 打崩了。<br />
+3. <strong>修复</strong>：<code>create_devices</code> 成功分支不再直接 <code>dialog.destroy()</code>，改走<br />
+<code>SimGUI._close_create_dialog(dialog)</code>，收尾顺序<strong>刻意</strong>设计为：</p>
+<p><code>grab_release()  →  withdraw()  →  逐个销毁子控件  →  销毁窗口本身</code></p>
+<p>每一步都写日志（<code>CM941SIM_DESTROY_BISECT=1</code> 时逐控件打印），<br />
+   下次真出问题能直接看到"崩在哪个控件上"。</p>
+<p><strong>实测对照</strong>（同一台机器、同一条模式2 流程、每轮 30 个设备）：</p>
+<table>
+<thead>
+<tr>
+<th>销毁方式</th>
+<th>轮数</th>
+<th>崩溃</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原来的 <code>dialog.destroy()</code>（<code>CM941SIM_DESTROY_LEGACY=1</code>）</td>
+<td>6</td>
+<td><strong>2</strong></td>
+</tr>
+<tr>
+<td>新收尾顺序 <code>_close_create_dialog()</code></td>
+<td>13</td>
+<td><strong>0</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>诊断/自检钩子</strong>（全部由环境变量门控，<strong>正常运行完全不生效</strong>）：</p>
+<table>
+<thead>
+<tr>
+<th>环境变量</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CM941SIM_SELFTEST=dialog:20</code></td>
+<td>自动开关创建对话框 20 次（不动网卡、不建设备）</td>
+</tr>
+<tr>
+<td><code>CM941SIM_SELFTEST=create2:30</code></td>
+<td>自动跑一遍"模式2 创建 30 个设备"（需管理员）</td>
+</tr>
+<tr>
+<td><code>CM941SIM_SELFTEST_IFACE=以太网</code></td>
+<td>自检用哪块网卡（默认 <code>以太网</code>）</td>
+</tr>
+<tr>
+<td><code>CM941SIM_DESTROY_BISECT=1</code></td>
+<td>销毁时逐个子控件打日志，用于定位肇事控件</td>
+</tr>
+<tr>
+<td><code>CM941SIM_DESTROY_LEGACY=1</code></td>
+<td>还原成原来的直接 <code>destroy()</code>，用于复测崩溃率</td>
+</tr>
+</tbody>
+</table>
+<p><strong>新增 3 项守卫（247 → 250）</strong>：<code>test_review_round8_guards()</code> 守住<br />
+"成功分支必须走 <code>_close_create_dialog</code>"、"收尾顺序不许改回直接 destroy"、<br />
+"自检/诊断钩子必须由环境变量门控"。</p>
+<p><strong>版本 v1.0.9 → v1.0.10</strong>：交付物 <code>Release\CM941Sim_v1.0.10.exe</code>。</p>
+<h3 id="927-v1011"><a class="toclink" href="#927-v1011">9.27 外部命令不再闪黑窗口（v1.0.11）</a></h3>
+<p><strong>现象</strong>（用户反馈："不要闪窗口"）：模式2 批量创建设备时，黑窗口一个接一个地闪。</p>
+<p><strong>原因</strong>：交付物是 <strong>windowed（noconsole）</strong> exe —— 进程自己没有控制台。这种进程用<br />
+<code>subprocess</code> 起一个控制台程序（<code>netsh</code> / <code>powershell</code> / <code>ipconfig</code>）时，Windows 会给<br />
+子进程<strong>新建一个控制台窗口</strong>。而模式2 每加一个 IP 就要起一次 <code>netsh</code>，地址处于<br />
+<code>Tentative</code> 时还要用 <code>powershell</code> 轮询 DAD 状态（§9.23）—— 30 台设备就是几十次闪烁。</p>
+<p><strong>修复</strong>：新增 <code>src/core/syscmd.py</code>，作为<strong>外部命令的唯一入口</strong>：</p>
+<ul>
+<li><code>CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)</code>（Windows <code>0x08000000</code>，<br />
+  其它平台 0）；</li>
+<li><code>run(cmd, **kwargs)</code> / <code>check_output</code> / <code>popen</code>：<strong>默认补 <code>creationflags=CREATE_NO_WINDOW</code></strong>，<br />
+  调用方显式传了就不覆盖；</li>
+<li>改用的地方：<code>core/network_service.py</code> 5 处、<code>CDHCPModbusServer.py</code> 4 处，<br />
+  全部由 <code>subprocess.run</code> 换成 <code>syscmd.run</code>。</li>
+</ul>
+<p><strong>行为不变的关键点</strong>：<code>capture_output=True</code> 照旧能拿到 stdout/stderr ——<br />
+§9.22 那条"netsh 把失败原因写在 <strong>stdout</strong>、旧版只记 stderr 所以看不到"的依赖仍然成立。<br />
+实测：<code>syscmd.run(['cmd','/c','echo','hidden-ok'])</code> 返回码 0、输出完整；<br />
+<code>_apply_flags({})</code> 带上 <code>0x08000000</code>，显式传 <code>creationflags</code> 时不覆盖。</p>
+<p><strong>新增 4 项守卫（250 → 254）</strong>：<code>test_review_round9_guards()</code> 守住<br />
+"包装默认带 <code>CREATE_NO_WINDOW</code> 且调用方显式传时不覆盖"、<br />
+"<code>syscmd.run</code> 把 <code>creationflags</code> / <code>capture_output</code> 一并透传、返回值原样返回"、<br />
+"<code>src/</code> 下（<code>core/syscmd.py</code> 自己除外）<strong>不许再出现裸 <code>subprocess</code> 调用或 <code>import subprocess</code></strong>"、<br />
+"<code>network_service</code> 与 <code>CDHCPModbusServer</code> 确实改用了 <code>syscmd.run</code>"。</p>
+<p><strong>版本 v1.0.10 → v1.0.11</strong>：交付物 <code>Release\CM941Sim_v1.0.11.exe</code>。</p>
+<h3 id="928-v1012"><a class="toclink" href="#928-v1012">9.28 设备列表永远是空的：前端缓存了后端快照（v1.0.12）</a></h3>
+<p><strong>真机现象</strong>（用户反馈："创建完设备，设备列表里怎么什么都没有"）：模式2 建完 30 台设备，<br />
+左侧设备列表<strong>一行都没有</strong>。</p>
+<p><strong>根因</strong>（分层改造引入的功能性回归）：</p>
+<ul>
+<li>后端 <code>DeviceManager.view()</code> 出于并发安全，<strong>故意返回快照</strong><br />
+  （<code>MappingProxyType(dict(self.devices))</code>，见其文档字符串）；</li>
+<li>而前端 <code>SimGUI.__init__</code> 里写了 <code>self.devices = self.backend.device_view()</code><br />
+  —— <strong>只取了这一次</strong>。之后 <code>refresh_device_list()</code> 渲染的、<code>self.devices.get()</code> 查的、<br />
+<code>len(self.devices)</code> 数的，全都是"启动那一刻"的空表。</li>
+</ul>
+<p>影响面不止"列表空"：<code>len(self.devices)</code> 恒为 0 还导致<br />
+<strong>"已有设备数 + 本次新增 ≤ 1024"的上限判断失效</strong>、批量操作/删除/启停选不到设备、<br />
+导出 XML、退出保存设备清单全是空的。上一轮自检日志里的 <code>[自检] 当前设备数: 0</code><br />
+（明明建了 30 台）就是它 —— 当时我误当成"快照还没刷新"，其实<strong>永远不会刷新</strong>。</p>
+<p><strong>修复</strong>：把 <code>devices</code> 从"实例属性"改成<strong>属性（property）</strong>，每次访问都重新取：</p>
+<pre><code class="language-python">@property
+def devices(self) -&gt; Dict[str, DeviceInfo]:
+    return self.backend.device_view()      # 每次都是新快照，不可能再变陈旧
+</code></pre>
+<p>同时删掉 <code>__init__</code> 里的两处赋值（<code>self.devices = {}</code> 与 <code>= self.backend.device_view()</code>）。<br />
+顺带发现：<code>tests/test_optimizations.py::test_device_persistence</code> 里原来有一行<br />
+<code>app.devices = app.backend.devices.devices</code> —— <strong>测试自己在给这个缓存"打补丁"</strong>，<br />
+属性化之后一并删掉（不需要，也没法再写）。</p>
+<p><strong>实测</strong>：源码自检 <code>CM941SIM_SELFTEST=create2:30</code> → <code>[自检] 当前设备数: 30</code>、<br />
+<code>设备列表行数: 30</code>（修复前是 <code>0</code> / <code>0</code>）；交付 exe 同样跑通。</p>
+<p><strong>新增 5 项守卫（254 → 259）</strong>：<code>test_review_round10_guards()</code> 守住<br />
+"<code>devices</code> 必须是属性、且全文件不允许再出现 <code>self.devices =</code> 赋值"，<br />
+以及真机行为 —— 起一次真界面、往<strong>后端</strong>塞一台设备，断言<br />
+"<code>gui.devices</code> 立刻看得到"、"列表树真的多出一行"、"按 id 查得到"，<br />
+外加"自检入口必须覆盖三种创建模式"（见 §9.29）。</p>
+<p><strong>版本 v1.0.11 → v1.0.12</strong>：交付物 <code>Release\CM941Sim_v1.0.12.exe</code>。</p>
+<h3 id="929-v1013"><a class="toclink" href="#929-v1013">9.29 三种创建模式都过一遍自动化自检（v1.0.13）</a></h3>
+<p><strong>为什么</strong>：用户要求"其他两个模式也做一下上面的测试"。原来自检入口只有 <code>create2</code>，<br />
+模式1（同一静态 IP + 递增端口）与模式3（XML 模板 + DHCP 虚拟设备）没有自动化路径，<br />
+没法像模式2 那样一键复现"创建→收尾"这条链路。</p>
+<p><strong>做了什么</strong>：<code>CM941SIM_SELFTEST</code> 扩成三种：</p>
+<table>
+<thead>
+<tr>
+<th>取值</th>
+<th>模式</th>
+<th>自检怎么造数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>create1:30</code></td>
+<td>模式1</td>
+<td>静态设备：1 个 IP（<code>10.10.12.10</code>）+ 端口从 502 递增</td>
+</tr>
+<tr>
+<td><code>create2:30</code></td>
+<td>模式2</td>
+<td>静态设备：起始 IP 连续分配（<code>10.10.11.10</code> 起 30 个）</td>
+</tr>
+<tr>
+<td><code>create3:30</code></td>
+<td>模式3</td>
+<td>DHCP 虚拟设备：XML 模板 <code>xml文件信息\附件2-XML文件示例\SAMPLE-1.xml</code>（路径走 <code>get_data_dir()</code>，源码与打包（<code>_MEI</code>）都能定位）</td>
+</tr>
+</tbody>
+</table>
+<p>跑完统一打印：<strong>对话框是否关闭、当前设备数、设备列表行数</strong>。</p>
+<p><strong>实测（2026-09-15，本机 <code>以太网</code>，交付 exe，每轮 30 台）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>退出码</th>
+<th>当前设备数</th>
+<th>列表行数</th>
+<th>网卡 IP 登记</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模式1</td>
+<td>0</td>
+<td>30</td>
+<td>30</td>
+<td>+1（<code>10.10.12.10</code>）</td>
+</tr>
+<tr>
+<td>模式2</td>
+<td>0</td>
+<td>30</td>
+<td>30</td>
+<td>+30（<code>10.10.11.10~39</code>）</td>
+</tr>
+<tr>
+<td>模式3</td>
+<td>0</td>
+<td>30</td>
+<td>30</td>
+<td>0（虚拟设备不占真实 IP）</td>
+</tr>
+<tr>
+<td>模式2（复跑）</td>
+<td>0</td>
+<td>30</td>
+<td>30</td>
+<td>+30</td>
+</tr>
+</tbody>
+</table>
+<p>三种模式的耗时差异也顺便说明清楚：模式1 只加 <strong>1</strong> 个 IP（约 1 秒建 30 台），<br />
+模式2 每台加一个 IP（30 台约 30 秒，netsh 逐条加），模式3 全虚拟（约 1 秒）。<br />
+三种模式跑完 <code>cm941sim_crash.log</code> 都只有"崩溃仪表已启用"横幅，无 <code>access violation</code>。</p>
+<p><strong>版本 v1.0.12 → v1.0.13</strong>：交付物 <code>Release\CM941Sim_v1.0.13.exe</code>。</p>
+<h3 id="930-v1014"><a class="toclink" href="#930-v1014">9.30 三种模式的分步链路自检：创建 → 启动 → 真连 → 停止（v1.0.14）</a></h3>
+<p><strong>为什么</strong>：§9.29 只覆盖"创建 + 收尾 + 列表"，<strong>没有</strong>点"启动全部设备" ——<br />
+而静态设备的真 socket 绑定、虚拟设备的运行态，都要启动了才看得出来。<br />
+用户要求"你自己进行分步运行测试"，于是把这条链路也做成了自检：</p>
+<pre><code>steps1:10 / steps2:10 / steps3:10
+</code></pre>
+<p>分四步，每步都打印 OK/不OK 与关键数字：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>做法</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分步1 创建</td>
+<td>走界面的创建对话框（各模式填表见 §9.29）</td>
+<td><code>当前设备数 == N</code>、列表行数 <code>== N</code></td>
+</tr>
+<tr>
+<td>分步2 启动全部</td>
+<td><code>BackendAPI.start_all()</code> + <code>refresh_statuses()</code></td>
+<td><code>运行中 == N</code>（判据是 <code>is_device_running</code>）</td>
+</tr>
+<tr>
+<td>分步3 链路抽查</td>
+<td>模式1/2：<strong>真开 TCP 连一台，发 FC3 读保持寄存器 0</strong>；模式3：虚拟设备没有真实 IP，改核对运行态 + <code>read_memory</code> 可读</td>
+<td>收到合法 Modbus 响应 / 运行数一致且内存可读</td>
+</tr>
+<tr>
+<td>分步4 停止全部</td>
+<td><code>BackendAPI.stop_all()</code> + <code>refresh_statuses()</code></td>
+<td><code>运行中 == 0</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>实测（2026-09-15，本机 <code>以太网</code>，源码运行，每模式 10 台）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>分步1 创建</th>
+<th>分步2 启动</th>
+<th>分步3 链路</th>
+<th>分步4 停止</th>
+<th>耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模式1</td>
+<td>OK 10/10</td>
+<td>OK 10/10</td>
+<td>OK —— <code>10.10.12.10:502</code> 收到 11 字节，保持寄存器0=136</td>
+<td>OK 0 台</td>
+<td>6.3 s</td>
+</tr>
+<tr>
+<td>模式2</td>
+<td>OK 10/10</td>
+<td>OK 10/10</td>
+<td>OK —— <code>10.10.11.10:50000</code> 收到 11 字节，保持寄存器0=136</td>
+<td>OK 0 台</td>
+<td>14.0 s</td>
+</tr>
+<tr>
+<td>模式3</td>
+<td>OK 10/10</td>
+<td>OK 10/10</td>
+<td>OK —— 运行 10/10，<code>read_memory('holdreg')</code> = <code>[0]</code></td>
+<td>OK 0 台</td>
+<td>3.9 s</td>
+</tr>
+</tbody>
+</table>
+<p>顺带确认了两件以前只在代码里"以为"的事：</p>
+<ol>
+<li><strong>模式2 的端口是动态的</strong>：设备端口从 <code>50000</code> 起（<code>port_mode</code> 默认 <code>dynamic</code>），<br />
+   不是 502 —— 模式1 才是"一个 IP + 502 起递增"；</li>
+<li><strong>模式3 的设备确实没有真实 IP</strong>（<code>addr</code> 为空、走 scapy 伪造 ARP/DHCP），<br />
+   所以对它的验证只能是运行态 + 内存可读，真收发要靠《真机回归清单》R2 那类主站联调。</li>
+</ol>
+<p><strong>守卫</strong>（数量不变，仍是 259）：把第十轮那条守卫从"覆盖三种创建模式"<br />
+扩成"覆盖 <code>create1/2/3</code> <strong>与</strong> <code>steps1/2/3</code>，且必须调用 <code>start_all()/stop_all()</code><br />
+并带真实 Modbus 探针"，防止以后有人把分步链路删掉。</p>
+<p><strong>版本 v1.0.13 → v1.0.14</strong>：交付物 <code>Release\CM941Sim_v1.0.14.exe</code>。</p>
+<h3 id="931-claude-code12-v1016"><a class="toclink" href="#931-claude-code12-v1016">9.31 对第五轮复审（Claude Code，12 处修复）的独立验证与一处补修（v1.0.16）</a></h3>
+<p><strong>背景</strong>：2026-09-16 凌晨 Claude Code 完成第五轮复审，改了 9 个源文件、12 处问题，<br />
+把离线守卫从 259 补到 <strong>271</strong>，并写了 <code>docs/代码审查.md</code> 的"第五轮复审"节。<br />
+但 <strong>交付 exe 还停在 v1.0.14</strong>（那次打包在 00:22，早于 00:48–01:00 的修改），<br />
+所以第一件要测的是"这批修复到底有没有进交付物"，第二件是<strong>它自称修好的东西是否真的修好了</strong><br />
+（审查文档自己也承认：上一轮"只测纯函数没测集成路径，259 项全绿也没拦住"）。</p>
+<p><strong>做法</strong>：把自检入口扩到能覆盖这两类风险，再逐条验：</p>
+<ol>
+<li><strong>分步自检补两个环境变量</strong>（<code>sim_gui._run_selftest_steps</code>）：<br />
+   - <code>CM941SIM_SELFTEST_DROP_IPS=1</code>：启动前把后端加的 IP 从网卡摘掉<br />
+     （用临时 socket <code>bind()</code> 判断"网卡上到底有没有这个地址"），<br />
+     用来复现修复 #1 的场景 —— 正常退出摘 IP 后 <strong>启动路径必须自动补加</strong>；<br />
+   - <code>CM941SIM_SELFTEST_SAVE=1</code>：停止后摘 IP 并保存设备清单，供下一轮 <code>restore</code> 用；<br />
+   - 新增 <code>restore:1</code> 自检：读回清单 → 恢复 → <strong>启动 → 真连 → 停止</strong>，<br />
+     完整复现"<strong>保存 → 正常退出 → 恢复 → 启动</strong>"（审查文档点名的集成路径）；<br />
+   - <code>CM941SIM_SELFTEST_DELAY_MS</code> / <code>CM941SIM_SELFTEST_MASK</code>：<br />
+     故意填越界值/非法掩码，验证"零成功时对话框不关、错误要看得见"（修复 #9）。</li>
+<li><strong>新增可复跑的验证脚本</strong> <code>scripts/verify_review_fixes.py</code>（不用管理员的那几项 +<br />
+   一项静态设备真连），逐条打 OK/不OK，退出码即结论。</li>
+</ol>
+<p><strong>实测（2026-09-16，本机 <code>以太网</code>）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>修复</th>
+<th>怎么验</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>#1 启动补 IP</td>
+<td>建 5 台静态 → <code>cleanup_added_ips()</code> 摘掉 <code>10.10.12.10</code>（<code>bind</code> 证实网卡上没了）→ <code>start_all()</code></td>
+<td>✅ 5/5 运行、<strong>IP 被自动补回</strong>、真连读回 11 字节</td>
+</tr>
+<tr>
+<td>#1 全链路</td>
+<td><code>steps1:5 + SAVE</code> 保存 → 另起进程 <code>restore:1</code> 恢复</td>
+<td>✅ 恢复 5 台、启动前 IP 不在网卡、启动后 IP 回来、真连 OK、停止 0</td>
+</tr>
+<tr>
+<td>#2 无连接导出 XML</td>
+<td>启动 DHCP 虚拟设备、<strong>0 个客户端连接</strong>时导出</td>
+<td>✅ 5077 字节、15 个 <code>&lt;NIICAAttribute&gt;</code> 节点（修好前是空壳）</td>
+</tr>
+<tr>
+<td>#3 延迟校验</td>
+<td>创建入口 <code>-5/999/'abc'</code>、修改入口 <code>-5/999</code>；再设 1.0s 真连读时序</td>
+<td>⚠️ <strong>发现缺口 → 本轮补修</strong>（见下）</td>
+</tr>
+<tr>
+<td>#4 注入拒绝</td>
+<td>网卡名/IP 塞 <code>'; calc; '</code></td>
+<td>✅ 网卡名被拒（<code>None</code>）、注入 IP 被拒（<code>False</code>）</td>
+</tr>
+<tr>
+<td>#9 零成功留窗</td>
+<td>用非法掩码让加 IP 必失败</td>
+<td>✅ 弹框（错误文案可见）、<strong>对话框保留</strong>、0 台设备</td>
+</tr>
+<tr>
+<td>#11 负起始地址</td>
+<td><code>read_memory(start=-1)</code></td>
+<td>✅ <code>ValueError: 起始地址不能为负数</code></td>
+</tr>
+<tr>
+<td>#12 <code>.bak</code> 回退</td>
+<td>真实保存两次 → 把主文件写坏 → 读回</td>
+<td>✅ 从 <code>.bak</code> 恢复 1 台并给出告警</td>
+</tr>
+</tbody>
+</table>
+<p><strong>本轮补修（#3 的另一半）</strong>：第五轮只给<strong>创建</strong>路径加了 <code>_validate_response_delay</code>，<br />
+<strong>修改</strong>入口 <code>BackendAPI.update_device_info()</code> 仍直接赋值。实测后果不是"报错"而是更难查的：<br />
+<code>update_device_info(-5)</code> 被接受 → 传到 <code>set_timeout()</code> → 设备<strong>状态显示"运行中"、TCP 连得上、<br />
+但读回是空的</strong>（我第一遍就是这么测到的）。已在该入口补上同一句校验（rpc/HTTP 的<br />
+<code>device.update</code> 也走它），并加守卫把"创建/修改两条入口同口径"钉住（271 → <strong>272</strong>）。</p>
+<p><strong>方法论提醒</strong>（沿用审查文档第 26 行那条）：守卫要测<strong>集成路径</strong>。这次三条"看起来坏了"<br />
+的结论里，有两条最后证明是<strong>我的探针写错了</strong>（<code>device_store.save()</code> 收的是设备对象不是 dict；<br />
+<code>export_to_xml</code> 需要设备<strong>已启动</strong>才有 server 实例；XML 标签是 <code>&lt;NIICAAttribute&gt;</code> 区分大小写）——<br />
+所以验证脚本最后固化成 <code>scripts/verify_review_fixes.py</code>，避免下次又靠临时拼命令。</p>
+<p><strong>交付物</strong>：<code>Release\CM941Sim_v1.0.16.exe</code>（含第五轮 12 处修复 + 本轮补修）。</p>
+<p><strong>§9.31 补记（同日续做，v1.0.17）</strong>：把"能做的都做了"，剩下三条也各有结论：</p>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>做法</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>#7 chunked 负数（HTTP 端到端）</td>
+<td>真起 <code>adapters.http_api</code>（<code>127.0.0.1:18788</code>），用裸 socket 发 6 种请求</td>
+<td>✅ 正常 POST 200 / chunked 200 / <strong><code>-ff</code> 块长 400 <code>bad_chunked</code></strong> / 非对象 body 400 <code>invalid_params</code> / GET <code>/contract</code> 200 / GET 未知 404 —— 见 <code>scripts\verify_http_chunked.py</code></td>
+</tr>
+<tr>
+<td>#2 带连接导出 XML（另一条分支）</td>
+<td>建 DHCP 虚拟设备 → <strong>从网段内 CM941 取到真实租约</strong> → ping 热 ARP → 真连读 Modbus → 保持连接再导出</td>
+<td>✅ 租约 <code>10.10.5.12</code>、ARP 指向伪造 MAC、真连读回 11 字节、<strong>带 1 个连接</strong>导出 15 个属性 —— 见 <code>scripts\verify_dhcp_live.py</code></td>
+</tr>
+<tr>
+<td>#5 粘包窗口（原先"本轮不测"）</td>
+<td>同一条真连接上设 <code>timesticky=0.4s</code>，连发两个请求（事务号 11/12）只读一次</td>
+<td>✅ 一次 <code>recv</code> 收到 22 字节、<strong>两个响应在同一包内</strong>（合并窗口确实生效）</td>
+</tr>
+<tr>
+<td>#5 连接关闭</td>
+<td>用 <code>SO_LINGER(1,0)</code> 发 RST 再关</td>
+<td>✅ 设备侧残留连接数 = 0（<code>close_connection()</code> 覆盖到了 RST 路径）</td>
+</tr>
+<tr>
+<td>#9 模式2 连续加 IP 失败中止</td>
+<td>把起始 IP 覆盖成 <strong><code>127.0.0.1</code></strong>（实测 netsh 必拒：<code>The parameter is incorrect.</code>）</td>
+<td>✅ 连续 5 次失败 → <code>已停止创建（成功 0/5）</code>、<strong>对话框保留</strong>、0 台设备（源码与交付 exe 都验过）</td>
+</tr>
+</tbody>
+</table>
+<p>新增自检开关：<code>CM941SIM_SELFTEST_START_IP</code>（覆盖起始 IP，专门用于稳定触发中止分支）。<br />
+两个新脚本 <code>scripts\verify_http_chunked.py</code>、<code>scripts\verify_dhcp_live.py</code> 都可复跑，退出码即结论。</p>
+<p><strong>规模回归</strong>（第五轮改的正是 DHCP/TCP 热路径，所以修完必须重新压一遍；交付 exe v1.0.17）：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>结果</th>
+<th>耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100 台 DHCP 虚拟设备（<code>steps3:100</code>）</td>
+<td>建 100/100、启 100/100、读内存 OK、停 0，退出码 0</td>
+<td>5 s</td>
+</tr>
+<tr>
+<td>50 台静态设备 + 50 个网卡 IP（<code>steps2:50</code>）</td>
+<td>建 50/50、启 50/50、<code>10.10.11.10:50000</code> 真连读回 11 字节、停 0，退出码 0</td>
+<td>53 s（netsh 逐条加 IP）</td>
+</tr>
+</tbody>
+</table>
+<p>规模跑完 <code>cm941sim_crash.log</code> 仍无 <code>access violation</code>；网卡收尾只剩测试机自己的 <code>10.10.6.66</code>。</p>
+<p><strong>版本 v1.0.16 → v1.0.17</strong>：交付物 <code>Release\CM941Sim_v1.0.17.exe</code>。</p>
+<h3 id="932-tcp-ack-v1018"><a class="toclink" href="#932-tcp-ack-v1018">9.32 抓包定位：把以太网填充当成 TCP 数据，导致"只回 ACK 不响应"（v1.0.18）</a></h3>
+<p><strong>现场</strong>（用户提供的 <code>capture2_分析报告.md</code> + <code>capture2.pcapng</code>，49.9 s / 4527 帧）：<br />
+网关 <code>10.10.10.2</code>（lwIP）连接 29 台 DHCP 虚拟设备，<strong>发出 751 个 Modbus 请求，<br />
+模拟器只回了 3 个响应</strong>；同时 42% 的帧是无意义的纯 ACK（"ACK 风暴"）。</p>
+<p><strong>根因</strong>（报告 §5 已定位，我复现并确认）：</p>
+<ul>
+<li>网关的<strong>纯 ACK 帧只有 54 字节</strong>，网卡按以太网最短帧补到 60 字节；</li>
+<li>scapy 解析时把尾部 6 字节当成独立的 <code>Padding</code> 层，于是<br />
+<code>bytes(packet[TCP].payload)</code> 返回 <strong>6 字节"幻影数据"</strong>；</li>
+<li><code>ScapyTCPConnection.handle_data()</code> 原来直接用它 → 每个纯 ACK 都被当成 6 字节数据 →<br />
+<code>expected_seq += 6</code> → 真正的 12 字节请求（66 字节帧、无填充）到达时<br />
+<code>seq &lt; expected</code>，被判成"重传/乱序"丢弃 → <strong>永不响应</strong>；</li>
+<li>设备回的 <code>ack = snd_nxt + 6</code> 确认了网关没发过的字节，lwIP 回空 ACK 挑战，<br />
+  两边互相挑战 → ACK 风暴。</li>
+</ul>
+<p><strong>修复（三处）</strong>：</p>
+<ol>
+<li>新增 <code>tcp_payload_bytes(packet)</code>：<strong>以 IP 总长反推 TCP 负载长度</strong><br />
+   （<code>packet[IP].len - ihl*4 - dataofs*4</code>），最可靠、不依赖 scapy 的分层猜测；<br />
+   取不到 IP 层时才退化为"剔除 <code>Padding</code> 层"。<br />
+   ⚠️ 坑：<code>scapy.all</code> 的 <code>*</code> 导入<strong>不含 <code>Padding</code></strong>，所以按层名取<br />
+   （<code>packet.getlayer('Padding')</code>），不要直接引用这个名字。</li>
+<li>四处调用点全部改用它：<code>handle_data()</code>（主因）、<code>handle_tcp_packet()</code> 的<br />
+   "有数据才进 handle_data"判断、<code>_send_rst()</code> 的段长计算（否则 RST 的确认号也多 6）、<br />
+<code>handle_syn()</code> 的 TFO payload 判断（SYN 帧同样被补齐）。</li>
+<li><strong>顺带修掉报告 §2 的 41 次过期 SYN-ACK</strong>：同一四元组又来 SYN 时，原来一律<br />
+<code>resend_syn_ack()</code>；现在先比对序号——同一序号且连接未关才是"SYN 重传"，<br />
+   序号不同（对端重开连接、四元组复用）就丢掉旧连接按新 SYN 重新握手，<br />
+   不再回一个"确认号属于上一轮"的 SYN-ACK（lwIP 会按规范回 RST）。</li>
+</ol>
+<p><strong>验证：新增抓包回放脚本</strong> <code>scripts\verify_pcap_replay.py</code><br />
+（把 pcap 里的 TCP 帧按目的 IP 喂给 <code>CDHCPModbusServer.handle_tcp_packet</code>，<br />
+发送路径用替身接住、不出网卡）：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>修复前</th>
+<th>修复后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Modbus 响应 / 数据段</td>
+<td><strong>0 / 723</strong></td>
+<td><strong>701 / 723（97.0%）</strong></td>
+</tr>
+<tr>
+<td>幻影 ACK（确认了客户端没发过的字节）</td>
+<td><strong>395</strong></td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>过期 SYN-ACK（沿用旧连接序号）</td>
+<td><strong>41</strong></td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>静默连接（有请求但零响应）</td>
+<td>全部</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>设备侧纯 ACK</td>
+<td>1895</td>
+<td>767（≈1 个/响应，正常）</td>
+</tr>
+</tbody>
+</table>
+<p>未响应的 22 个数据段<strong>全部</strong>是 <code>conn_missing</code>（抓包窗口内没有该连接的握手，<br />
+设备按规范回 RST）——属抓包 artifact，真机不会出现。</p>
+<p><strong>新增 5 项守卫（272 → 277）</strong>：<code>test_review_round11_guards()</code> 除静态检查外，<br />
+用<strong>真 scapy 在干净子进程</strong>里造补齐到 60 字节的帧（套件里 scapy 被打桩，构造填充帧必须另起进程）：<br />
+纯 ACK/SYN 的真实负载为空、真请求取 12 B / 短负载只取 3 B、<br />
+<strong>纯 ACK 之后的 Modbus 请求仍被响应（FC3 返回 11 字节、<code>expected_seq</code> 不被带偏）</strong>、<br />
+设备 ACK 不确认"客户端没发过的字节"。</p>
+<p><strong>报告里另外两条不是模拟器的问题</strong>（记录备查）：<br />
+① <code>10.10.10.19</code> 从未被轮询（模拟器日志显示它已启动）→ 网关从设备表里该槽位为空/未组态；<br />
+② 3 个响应数据恒为 0 → 该场景设备是按 XML 模板建的，保持寄存器初值就是 0；<br />
+要在抓包里看到非零/变化数据，需在模拟器里配寄存器初值或"变化模式"。</p>
+<p><strong>版本 v1.0.17 → v1.0.18</strong>：交付物 <code>Release\CM941Sim_v1.0.18.exe</code>。</p>
+<h3 id="933-v1019"><a class="toclink" href="#933-v1019">9.33 吞吐瓶颈：嗅探器分片 + 处理线程池（v1.0.19）</a></h3>
+<p><strong>现场</strong>（<code>capture3_分析报告.md</code>，模拟器修复后复测）：协议已经跑通<br />
+（2312 个真实响应、幻影 ACK 归零、无过期 SYN-ACK），但<strong>模拟器被打到瓶颈</strong>：</p>
+<ul>
+<li>30/148 次连接尝试连 SYN-ACK 都没回（同毫秒 5~6 个 SYN 扎堆 → 抓包线程丢包）；</li>
+<li>192/2505 个请求没响应：其中 136 个设备<strong>发了 ACK 但要 1 秒后才发</strong>（处理队列积压），<br />
+  56 个连 ACK 都没有（根本没抓到）；</li>
+<li>响应延迟随"突发内位置"单调变差（第 1 个 p50 55 ms → 第 7~10 个 p50 88~101 ms）。</li>
+</ul>
+<p><strong>根因</strong>：<code>virtual_net.py</code> 每个 (接口, 端口) 只有 <strong>1 个嗅探线程</strong>，它既用 scapy 解析<br />
+每个包，又在<strong>同一个线程里</strong>调 <code>handle_tcp_packet</code>（内含 <code>sendp</code> 伪造回包）——<br />
+网关按 200 ms 一轮突发轮询时（峰值 345 帧/秒），单线程串行必然排队。</p>
+<p><strong>改法</strong>（报告 §4 的建议 1、3；建议 2 见下）：</p>
+<ol>
+<li><strong>分片</strong>：按设备 IP 的 <code>crc32</code> 散列到 <code>CM941SIM_VNET_SHARDS</code>（默认 <strong>8</strong>）个分片，<br />
+   每个分片一条自己的 BPF：<code>tcp and dst port 502 and (dst host A or dst host B …)</code>。<br />
+   于是解析真正并行到多个线程。批量注册时用"过滤器重建器"（250 ms 一次）合并重建，<br />
+   不会每加一台设备就开关一次 Npcap。</li>
+<li><strong>卸载</strong>：嗅探线程的 <code>prn</code> 只做"散列 + 入队"，真正的 <code>handle_tcp_packet</code>（含发包）<br />
+   交给 <code>CM941SIM_VNET_WORKERS</code>（默认 <strong>4</strong>）个工作线程；<strong>同一台设备固定进同一个队列</strong><br />
+   （按 IP 散列）→ 仍然严格保序，不会出现写请求重排。</li>
+<li><strong>有界队列 + 可观测</strong>：队列满时计数丢弃（<code>tcp_dropped</code>）而不阻塞抓包；<br />
+<code>dispatcher_stats()</code> 现在给出 <code>tcp_shards / tcp_sniffers_alive / workers_alive /
+   queued / tcp_filters</code> 与 <code>tcp_seen / tcp_hit / tcp_enqueued / tcp_dropped / tcp_processed</code>，<br />
+   正好对应报告 §4 建议 4 的"自证丢包率"。</li>
+<li><strong>建议 2（Npcap 内核缓冲）本轮做不到</strong>：本机 scapy 2.7 的 libpcap/Npcap 后端只暴露<br />
+<code>pcap_set_snaplen/promisc/timeout/rfmon</code>，<strong>没有 <code>pcap_setbuff</code></strong>，<br />
+   传 <code>sniff(buffer_size=…)</code> 直接 <code>TypeError</code>（实测）。要调内核缓冲得改 Npcap 侧<br />
+   或用自建 pcap 句柄，不在本轮范围。</li>
+</ol>
+<p><strong>验证一：分发吞吐微基准</strong>（<code>scripts\verify_dispatch_throughput.py</code>，离线、不用网卡）<br />
+——用固定成本假设备（每包 0.5 ms，模拟解析+发包开销）灌 3000 个包：</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>耗时</th>
+<th>吞吐</th>
+<th>丢弃</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>legacy（<code>SHARDS=1 WORKERS=0</code>，即修复前）</td>
+<td>3.470 s</td>
+<td>864 包/s</td>
+<td>0</td>
+</tr>
+<tr>
+<td>分片 + 线程池（默认 8/4）</td>
+<td><strong>0.886 s</strong></td>
+<td><strong>3386 包/s</strong></td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>≈3.9 倍</strong>，且处理路径不再串行——这正是"ACK 要 1 秒才发出"的直接原因。</p>
+<p><strong>验证二：真机突发负载</strong>（<code>scripts\verify_burst_load.py</code>：30 台 DHCP 虚拟设备，<br />
+每 400 ms 向全部设备各发 1 个请求，复现报告 66.6 请求/s 的画像）。<br />
+本机（Windows 内核 TCP + 两个方向都在这台机）<strong>复现不出报告里的丢包</strong>（响应率都 100%），<br />
+只能证明延迟分布不劣化；报告里的丢包发生在网关 lwIP 突发 + 模拟器单线程的组合下，<br />
+<strong>最终判据还得靠按 §6 重抓一次</strong>。</p>
+<p><strong>新增 2 项守卫（277 → 279）</strong>：<code>test_dhcp_sniffer_lifecycle</code> 里补<br />
+"12 台设备只开 1 个 ARP + ≤SHARDS 条分片过滤器"、<br />
+"异步分发（入队 → 工作线程）仍准确落到目标设备"，<br />
+并把原来的"只开 1 个 TCP 嗅探器"改成"≤ 分片数"（架构变了，不变量跟着改）。</p>
+<p><strong>版本 v1.0.18 → v1.0.19</strong>：交付物 <code>Release\CM941Sim_v1.0.19.exe</code>。</p>
+<h3 id="934-syn-v1020"><a class="toclink" href="#934-syn-v1020">9.34 长尾与突发丢包：SYN 优先 + 嗅探超时 + 自适应分片（v1.0.20）</a></h3>
+<p><strong>现场</strong>（<code>capture4_分析报告.md</code>，v1.0.19 复测）：分片+卸载见效 ——<br />
+响应率 92.3% → <strong>97.3%</strong>、p90 延迟 439 → <strong>278 ms</strong>、连接寿命中位 2.22 → <strong>9.09 s</strong>、<br />
+无响应连接 70 → <strong>13</strong>、无 SYN-ACK 尝试 30 → <strong>5</strong>、请求重传 13.6% → <strong>8.2%</strong>，<br />
+而请求速率还<strong>提高了 49%</strong>（99.5 请求/s）。残余问题（报告 §4）：长尾（4% &gt; 1 s）、<br />
+握手 p90 197 ms（9 次 &gt; 网关 200 ms 窗口 → 2 次 RST）、132 个请求"ACK 迟到 ~1 s"、<br />
+22 个"连 ACK 都没有"、5 次握手无 SYN-ACK。</p>
+<p><strong>这一轮针对残余问题做了四件事</strong>：</p>
+<ol>
+<li><strong>SYN 优先（报告建议 2）</strong>：新增 <code>_on_sniffed_tcp()</code> 作为抓包线程的入队口——<br />
+<strong>SYN 不入队，直接在嗅探线程里应答</strong>（计数 <code>tcp_syn_priority</code>）。<br />
+   网关的连接等待窗口只有 200 ms，SYN-ACK 排在 Modbus 队列后面就会迟到被 RST；<br />
+   SYN 量少（~100 次/分钟），不排队不影响吞吐。</li>
+<li><strong>嗅探超时 1 s → 10 s（自己找出来的一条丢包源）</strong>：每次 <code>sniff()</code> 返回都会<br />
+<strong>关闭并重开</strong> Npcap 句柄，句柄缓冲里没读走的包会一起丢。原来固定 <code>timeout=1</code><br />
+   = 每个分片<strong>每秒</strong>开一次口子（8 分片 ≈ 8 次/秒），这正好能解释<br />
+   "22 个请求连 ACK 都没有 / 5 次握手无 SYN-ACK"这种零星丢失。<br />
+   现为 <code>CM941SIM_VNET_SNIFF_TIMEOUT</code>（默认 10）。</li>
+<li><strong>队列满不再丢包</strong>：原来队列满计数丢弃，现在<strong>退回嗅探线程同步处理</strong><br />
+   （<code>tcp_dropped</code> 记为"同步兜底"次数），直接服务报告 §6 的"无 ACK 一类降到 0"。</li>
+<li><strong>分片/线程按 CPU 核数自适应（报告建议 1）</strong>：<br />
+<code>SHARDS = min(16, max(4, 核数))</code>、<code>WORKERS = min(8, max(2, 核数/2))</code>；<br />
+   另加<strong>周期统计日志</strong>（<code>CM941SIM_VNET_STATS_LOG</code>，默认 30 s 一行 INFO），<br />
+   把 <code>tcp_seen / 命中 / 入队 / 同步兜底 / SYN 优先 / 处理</code> 与分片、worker、队列积压写进日志，<br />
+   现场即可自证丢包率（报告建议 1、4）。</li>
+</ol>
+<p><strong>验证：分发吞吐微基准</strong>（<code>scripts\verify_dispatch_throughput.py</code>，3000 包 × 每包 0.5 ms）：</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>耗时</th>
+<th>吞吐</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>legacy（<code>SHARDS=1 WORKERS=0</code>）</td>
+<td>3.180 s</td>
+<td>943 包/s</td>
+</tr>
+<tr>
+<td>分片+线程池（v1.0.19 的 8/4）</td>
+<td>0.886 s</td>
+<td>3386 包/s</td>
+</tr>
+<tr>
+<td>分片+线程池（v1.0.20 自适应 16/8）</td>
+<td><strong>0.663 s</strong></td>
+<td><strong>4527 包/s</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>新增 2 项守卫（279 → 281）</strong>：<code>SYN 走优先路径（不入队、嗅探线程内直接处理）</code>、<br />
+<code>嗅探超时不能退回 1 秒</code>（每次重开句柄都会丢包）。</p>
+<p><strong>仍未做</strong>：Npcap 内核缓冲（scapy 2.7 无 <code>pcap_setbuff</code>，见 §9.33）、ARP 嗅探器分片。<br />
+最终判据仍需按 <code>capture4_分析报告.md</code> §6 重抓一轮。</p>
+<p><strong>版本 v1.0.19 → v1.0.20</strong>：交付物 <code>Release\CM941Sim_v1.0.20.exe</code>。</p>
+<h3 id="935-vs-20-ms-1-s-v1021"><a class="toclink" href="#935-vs-20-ms-1-s-v1021">9.35 握手时延 vs 网关连接等待窗口（20 ms ~ 1 s 可选，v1.0.21）</a></h3>
+<p><strong>背景（用户澄清）</strong>：网关侧的"连接等待窗口"是<strong>可选配置</strong>：<code>20 ms / 50 ms / 100 ms / 200 ms / 500 ms / 1 s</code>，<br />
+不是一个可以随口放宽的取舍。这意味着模拟器要谈"任何档位都能连上"，就得把<br />
+<strong>SYN → SYN-ACK</strong> 做进 20 ms。</p>
+<p><strong>新增专项测量</strong> <code>scripts\verify_handshake_latency.py</code>：建 N 台 DHCP 虚拟设备、<br />
+拿租约、暖 ARP、起后台线程持续打 Modbus（制造真实负载），然后<br />
+① 用 <code>socket.create_connection()</code> 量<strong>客户端完整三次握手</strong>；<br />
+② 用原始 SYN 探测（scapy <code>sr1</code> 只等 SYN-ACK）量<strong>模拟器侧那一段</strong>——<br />
+后者才是网关 <code>select()</code> 窗口里真正被计时的部分。</p>
+<p><strong>实测（本机，16 核，10 台设备 × 12 轮）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>模拟器侧 SYN→SYN-ACK p50 / p90</th>
+<th>客户端完整握手 p50 / p90</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GIL 切换间隔 = 默认 5 ms</td>
+<td>21.1 / 140.7 ms</td>
+<td>28.5 / 113.4 ms</td>
+</tr>
+<tr>
+<td>1 ms</td>
+<td>31.9 / 161.7 ms</td>
+<td>23.9 / 82.8 ms</td>
+</tr>
+<tr>
+<td><strong>0.2 ms（v1.0.21 默认）</strong></td>
+<td><strong>13.1 / 32.8 ms</strong></td>
+<td>21.1 / 56.0 ms</td>
+</tr>
+</tbody>
+</table>
+<p>结论与取舍：</p>
+<ol>
+<li><strong>典型值可以进 20 ms 档</strong>（p50 13 ms，min 5~7 ms），但<strong>尾部进不去</strong>：<br />
+   p99 在所有配置下都有 150~260 ms 的毛刺。也就是说网关设 20/50 ms 时仍会有零星超窗失败，<br />
+   设 100/200 ms（当前现场用的）则 p90 已明显低于窗口。</li>
+<li>把 GIL 切换间隔从默认 5 ms 压到 <strong>0.2 ms</strong> 是这一轮唯一稳定有效的改动<br />
+   （分片+worker 有 20+ 个线程抢一把 GIL，一个包的处理要等好几个切换周期）。<br />
+   样本量有限（每档 31~33 个原始探测）、run 间波动大，<strong>方向可信、具体数值仅供参考</strong>。</li>
+<li><strong>试过但失败的一条</strong>：scapy 给捕获句柄硬编码 <code>to_ms=100</code>（Npcap 读超时），<br />
+   用子类把 <code>conf.L2listen</code> 的 <code>to_ms</code> 压到 1 ms 后 —— <strong>DHCP 直接拿不到租约（0/10）</strong>，<br />
+   因为 DHCP 客户端用的是同一个 <code>L2listen</code>；而且对照组显示 <code>to_ms=100</code> 与 1 ms 的<br />
+   握手时延中位<strong>都≈20 ms</strong>，说明那 20 ms 主要不是读超时造成的。已放弃并写进注释。</li>
+<li>想<strong>根治</strong> 20 ms 档的尾巴，需要换接收路径（Npcap 原始句柄 / C 扩展 / 收包线程内不做 Python 分发），<br />
+   属于另一个量级的改造，本轮没做。</li>
+</ol>
+<p><strong>版本 v1.0.20 → v1.0.21</strong>：交付物 <code>Release\CM941Sim_v1.0.21.exe</code>。</p>
+<h3 id="936-timer-v1022"><a class="toclink" href="#936-timer-v1022">9.36 长尾的真正大头：每个响应一个 Timer 线程（v1.0.22）</a></h3>
+<p><strong>用户澄清</strong>：网关的"连接等待窗口"是<strong>可选配置</strong>（20/50/100/200/500 ms、1 s），<br />
+并且明确"20 ms 达不到可以 50 ms 或 100 ms 起步"。所以本轮目标定为 <strong>50 ms 可靠、100 ms 保险</strong>。</p>
+<p><strong>查出来的大头</strong>：现场 <code>response_delay</code> = 10 ms，也就是<strong>每个响应都要等 10 ms 再发</strong>；<br />
+而原实现是 <code>threading.Timer(0.01, ...)</code> —— <strong>每个响应创建一个线程</strong>。<br />
+按 100 请求/秒算，就是每秒上百个线程的创建与销毁，叠加 GIL 争用，<br />
+正好对应实测里 150~260 ms 的 p99 毛刺。</p>
+<p><strong>改法</strong>：新增模块级 <code>_DelayScheduler</code>（<code>_delay_heap</code> + 单调度线程）：</p>
+<ul>
+<li>所有响应延时任务是同一个堆里的条目，按到期时间顺序由<strong>一个线程</strong>执行；</li>
+<li>连接关闭不再逐个 <code>Timer.cancel()</code>，改为<strong>世代号 +1</strong>（<code>_delay_generation</code>），<br />
+  旧任务到点自查过期即丢弃——语义不变、没有取消开销；</li>
+<li>同一连接的响应仍按到期先后发送（保序不变）。</li>
+</ul>
+<p><strong>实测（20 台 DHCP 虚拟设备 × 40 轮 × 400 ms 突发）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>v1.0.21（每响应一个 Timer）</th>
+<th><strong>v1.0.22（单线程调度器）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>响应率</td>
+<td>100%</td>
+<td>100%</td>
+</tr>
+<tr>
+<td>响应延迟 p50</td>
+<td>92 ms</td>
+<td><strong>79 ms</strong></td>
+</tr>
+<tr>
+<td>p90</td>
+<td>202 ms</td>
+<td><strong>168 ms</strong></td>
+</tr>
+<tr>
+<td>p99</td>
+<td>348 ms</td>
+<td><strong>246 ms</strong></td>
+</tr>
+<tr>
+<td>max</td>
+<td>389 ms</td>
+<td><strong>337 ms</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>新增 2 项守卫（281 → 283）</strong>：<code>延时调度器可用（安排的任务到点会被执行）</code><br />
+—— 这条是<strong>当场抓到我自己 bug</strong> 的：改完第一版忘了 <code>import heapq</code>，<br />
+调度器一调用就 <code>NameError</code>、响应率掉到 0%，而当时 281 项套件全绿（没人测这条路径）；<br />
+<code>响应延迟不再"每个响应一个 threading.Timer"</code>。</p>
+<p><strong>版本 v1.0.21 → v1.0.22</strong>：交付物 <code>Release\CM941Sim_v1.0.22.exe</code>。</p>
+<p><strong>握手时延复测（调度器改完，20 台设备 × 20 轮 = 400 个样本）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>口径</th>
+<th>min</th>
+<th>p50</th>
+<th>p90</th>
+<th>p99</th>
+<th>max</th>
+<th>超 20 ms</th>
+<th><strong>超 50 ms</strong></th>
+<th>超 100 ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>客户端完整三次握手</td>
+<td>4.0</td>
+<td><strong>12.3</strong></td>
+<td>20.0</td>
+<td>36.2</td>
+<td>1055*</td>
+<td>9.8%</td>
+<td><strong>0.5%</strong></td>
+<td>0.5%</td>
+</tr>
+<tr>
+<td>模拟器侧 SYN→SYN-ACK（原始帧，70 个样本）</td>
+<td>5.1</td>
+<td><strong>13.0</strong></td>
+<td>22.4</td>
+<td>36.8</td>
+<td>82.2</td>
+<td>14.3%</td>
+<td><strong>1.4%</strong></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>* 唯一 1 个 1 s 级孤立毛刺（p99 只有 36 ms，判断是系统层偶发，非模拟器常态）。</p>
+<p><strong>结论（对齐网关可选窗口）</strong>：<strong>50 ms 档可以用</strong>（超窗 0.5~1.4%），100 ms 档更保险（≈0.5%）；<br />
+<strong>20 ms 档仍不建议</strong>（10~14% 超窗）——要进 20 ms 得换接收路径（Npcap 原始句柄 / C 扩展），<br />
+不在本轮范围。上一轮把 GIL 切换间隔压到 0.2 ms 也贡献了一部分（p50 21→13 ms）。</p>
+<h3 id="937-modbus-v10232026-09-16"><a class="toclink" href="#937-modbus-v10232026-09-16">9.37 Modbus 协议符合性专项审查与修复（v1.0.23，2026-09-16 追加）</a></h3>
+<p>另一路 Claude Code 会话把 <code>handler.py</code> / <code>modbus_framing.py</code> / 两条链路的 Modbus 请求路径<br />
+逐行对照《工作守则》（§3.2/§4.1/§11/§21/§22）做了一轮专项审查，发现 8 处问题、修复 7 处<br />
+（详见 <code>代码审查.md</code> 的"第六轮专项"节）。最要紧的一条：</p>
+<ul>
+<li><strong>DHCP 链路的 XML 地址映射从头到尾没生效过</strong>（P0）：<code>device_manager</code> 与<br />
+<code>memory_service</code> 把扁平的 <code>{索引: 地址}</code> 当 <code>*_map</code> 传给 <code>ScapyTCPConnection</code>，<br />
+  而连接侧找的是 <code>reverse_map</code> 键——永远落空、退回线性映射。之前所有真机测试用的<br />
+  SAMPLE 模板地址恰好连续（线性映射与映射结果重合），所以 §9.12/§9.30 的"地址映射正确"<br />
+  结论其实没覆盖到守则 §4.1 的核心场景（非连续地址）。修复后守卫用<br />
+<code>{0:30001, 1:30002, 2:31003}</code> 这种空洞映射验证：读 31003 命中自己的值、空洞 30003 拒绝。</li>
+<li>其余：内部异常统一回 0x04（原来被吞成 0x02）；单独配置寄存器的跳过判断改用映射后的<br />
+  真实地址（原线性公式会覆写 XML 设备的 fixed/no_change 配置）；DHCP 侧 FC1/FC2 补<br />
+<code>&amp; 0x01</code> 掩码；静态侧 timesticky/timeout 改互斥；接收侧序号补 32 位回绕；<br />
+  DHCP 线性边界按实际内存长度。</li>
+<li>顺手修掉测试套件自身的重名遮蔽：<code>test_review_round6_guards</code> 两个定义，"崩溃仪表"<br />
+  那组 4 项从未运行过；改名后两组各跑一次。</li>
+</ul>
+<p><strong>版本 v1.0.22 → v1.0.23</strong>：<code>python tests\test_optimizations.py</code> → <strong>295 项全通过</strong><br />
+（去重口径 280 + 15 项 Modbus 守卫）；交付物 <code>Release\CM941Sim_v1.0.23.exe</code>。</p>
+<p><strong>真机回归追加项</strong>：用<strong>非连续地址</strong>的 XML 模板在 DHCP 链路实测一轮读写（这是 P0 此前<br />
+逃过所有测试的场景）；用严格主站确认内部故障现在回 0x04 而非 0x02。</p>
+<h3 id="938-join-v1024"><a class="toclink" href="#938-join-v1024">9.38 批量停止"越到后面越慢"：停止要 join 嗅探线程 + 注销重建过滤器（v1.0.24）</a></h3>
+<p><strong>现象</strong>（用户）：100 台设备批量停止，前 70 多台很快，后面特别慢。</p>
+<p><strong>根因（都在 virtual_net 的共享嗅探器，两处）</strong>：</p>
+<ol>
+<li><strong>停止要 join 一个只能靠超时退出的线程</strong>：嗅探线程的退出条件是 stop_filter，<br />
+   而它<strong>只在收到包时</strong>被调用；分片里最后一台设备注销后该分片再也收不到包，<br />
+   线程只能等 sniff 的 timeout（v1.0.20 为了治丢包把它提到了 10s），<br />
+   于是 <code>join(timeout=3)</code> 每次都吃满 3s。100 台散列到 16 个分片，<br />
+<strong>每个分片"最晚那个成员"都落在批次靠后</strong>，这 16 次 3s 干等就集中在尾部。</li>
+<li><strong>注销即重建过滤器</strong>：原来 unregister 会把分片标脏，janitor（每 250ms）于是<br />
+   反复重启分片嗅探器（重启同样要 join），批量停止期间雪上加霜。</li>
+</ol>
+<p><strong>修法</strong>：</p>
+<ul>
+<li><strong>注销不再重建过滤器</strong>（janitor 只对 register 置位的 dirty 生效）：BPF 留成超集无害，<br />
+  分发是 O(1) 查表，未注册 IP 的包直接被丢；</li>
+<li><strong>停止前先发"唤醒包"</strong>：新增 <code>_wake_sniffers()</code>，按该分片 BPF 构造一帧<br />
+  （Ether 广播 + dst host 用刚注销的 IP + dport=502；ARP 嗅探器则发一个 ARP 请求），<br />
+  让 sniff() 立刻返回、stop_filter 生效；</li>
+<li><code>_join_threads</code> 超时 3s → <strong>1s</strong>（唤醒是主路径，join 只兜底）；</li>
+<li><strong>逐台分段计时日志</strong>（<code>CDHCPModbusServer.stop()</code>）：Modbus+嗅探 / DHCP / 监控 join 三段。</li>
+</ul>
+<p><strong>实测（20 台 DHCP 虚拟设备，逐台停止）</strong>：中位 <strong>1 ms</strong>、尾部（后 5 台）<strong>0~1 ms</strong>、<br />
+总计 2.0 s；其中<strong>第一台 1978 ms</strong> 是一次性开销（疑似 ARP 嗅探器/首轮 join，另记 TODO），<br />
+此后每台 0~2 ms。分段日志显示 <code>server.stop</code> 本身 0 ms，说明 DHCP/监控 join 不是瓶颈。</p>
+<p><strong>新增 2 项守卫（295 → 297）</strong>：<code>停止嗅探器前先发唤醒包且 join 超时收紧</code>、<br />
+<code>注销设备不再重建分片过滤器</code>（判据用"过滤器字符串是否新增"，避免测试桩的调用计数噪声）。</p>
+<p><strong>版本 v1.0.23 → v1.0.24</strong>：<code>python tests\test_optimizations.py</code> → <strong>297 项全通过</strong>；<br />
+交付物 <code>Release\CM941Sim_v1.0.24.exe</code>。</p>
+<h3 id="939-185-sv1025"><a class="toclink" href="#939-185-sv1025">9.39 三档周期"设备侧只有 185 响应/s"的根因：延迟响应挤在一个进程级线程里（v1.0.25）</a></h3>
+<p><strong>现象</strong>：网关 100 台 CM941Sim、同一套组态命令，只改轮询周期：</p>
+<table>
+<thead>
+<tr>
+<th>档位</th>
+<th>有效周期</th>
+<th>兑现率</th>
+<th>时延 p50</th>
+<th>设备侧响应速率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200 ms</td>
+<td>201 ms</td>
+<td>99.5 %</td>
+<td>15.1 ms</td>
+<td><strong>517 个/s</strong></td>
+</tr>
+<tr>
+<td>100 ms</td>
+<td>552 ms</td>
+<td>18.1 %</td>
+<td>549 ms</td>
+<td><strong>168 个/s</strong></td>
+</tr>
+<tr>
+<td>50 ms</td>
+<td>535 ms</td>
+<td>9.3 %</td>
+<td>534 ms</td>
+<td><strong>147 个/s</strong></td>
+</tr>
+</tbody>
+</table>
+<p>抓包报告（<code>CM941_三档周期抓包总报告.md</code> §0.2）把它归到"设备侧总应答能力只有约 185 条/s"，<br />
+并建议"先治设备侧"。本节的结论：<strong>这个数字确实是设备侧造成的，但设备侧并没有"处理不过来"</strong>。</p>
+<p><strong>先排除掉的东西（都是实测，不是推断）</strong>：</p>
+<ol>
+<li><strong>抓包/分发链路全程没满</strong>：模拟器自己每 30 s 打的<br />
+<code>共享嗅探器统计</code> 三档全程都是 <code>设备=100 分片=16/存活=16 workers=8 队列=0 同步兜底=0</code>，<br />
+   且 <code>tcp_seen == 命中 == 入队 == 处理</code>（一个包都没丢、没排队、没走"队列满"的同步兜底）。<br />
+   即：<strong>185 个/s 远低于嗅探 + 8 个 worker 的能力</strong>，瓶颈不在收包侧。</li>
+<li><strong>报文极小且三档一致</strong>（<code>n25_size.py</code>）：三档都是 <code>FC3 读 1 个寄存器</code>（响应 11 字节）<br />
+   与 <code>FC6 写 1 个寄存器</code>（响应 12 字节），三档的报文长度分布几乎完全一样 ——<br />
+   所以"命令构成不同（FC3/FC6 比例）"不是原因。</li>
+<li><strong>FC3 与 FC6 的发送成本一样</strong>（<code>n23_service.py</code>）：按"相邻两个响应的发送间隔<br />
+   = 后一个响应的构包+发包耗时"统计，100 ms 档 FC3 中位 4.20 ms / FC6 4.29 ms、<br />
+   50 ms 档 4.42 / 4.26 ms、200 ms 档 1.13 / 0.97 ms —— 同一档内两类命令没有差别。</li>
+<li><strong>三档都开着 10 ms 响应延迟</strong>（<code>n22_minlat.py</code>）：三档的最小响应时延是<br />
+   10.86 / 8.30 / 12.25 ms，<strong>9 ms 以下一条都没有</strong> —— 说明三档走的都是<br />
+<code>response_delay &gt; 0</code> 的延时发送路径，不是"有的档没配延迟"。</li>
+<li><strong>没有发包失败</strong>：全日志 13419 行里只有 231 条 DHCP 无响应告警，<br />
+   没有一条 <code>发包失败</code>/重建句柄 —— scapy/Npcap 发送通道是健康的。</li>
+</ol>
+<p><strong>根因</strong>：<code>handle_data()</code> 里 <code>response_delay &gt; 0</code> 的响应全部交给<br />
+<code>_delay_scheduler.schedule(...)</code>，而 <code>_DelayScheduler</code> 当时是<strong>进程级单例、单线程</strong>：</p>
+<ul>
+<li>全进程<strong>所有</strong>设备的延迟响应都靠这一个线程构造 scapy 包 + <code>sendp</code> 发出去；</li>
+<li>它的容量就是"单线程构包+发包"的速度。本机实测（真实网卡、真实发包）：<br />
+<strong>空闲 1393 个/s</strong>；一旦有别的线程一起抢 GIL 就断崖式下跌 ——<br />
+  4 个竞争线程 397 个/s、8 个 117 个/s、<strong>24 个只有 21 个/s</strong>；<br />
+  而 <code>virtual_net</code> 为了压握手时延把 GIL 切换间隔设成了 <strong>0.2 ms</strong>，<br />
+  同样负载下比 1~5 ms <strong>差 5.3 倍</strong>（21 个/s vs 112~116 个/s）。</li>
+<li>网关对每台设备"一条命令在途"，于是<strong>单台有效周期 = 100 / 发送容量</strong>：<br />
+  容量 500+/s 时 200 ms 档正常（实测 p50 15 ms）；容量掉到 ~185 个/s 时<br />
+  周期锁死 <strong>540 ms</strong>，100 ms/50 ms 档就只能兑现 18 % / 9 % —— 与抓包完全吻合。</li>
+<li>抓包侧的服务耗时（上面第 3 条）<strong>直接量到了这个饿死过程</strong>：<br />
+  正常档位每响应 0.74~1.11 ms（≈单线程构包+发包的真实耗时），<br />
+  塌陷的两档每响应 <strong>4.27~4.37 ms</strong>，队列里常年压着 ~100 个响应<br />
+  （100 × 4.3 ms ≈ 430 ms，加上 10 ms 延迟就是 540 ms）。<br />
+  也就是说：<strong>同一条代码路径，发送线程被饿了 4~6 倍</strong>。</li>
+</ul>
+<p><strong>修法（v1.0.25）</strong>：</p>
+<ol>
+<li><strong>延时发送按连接分片</strong>：<code>_DelaySchedulerPool</code> 取代单例调度器。<br />
+   分片键取连接四元组（crc32，不用每进程随机的 <code>hash()</code>），<strong>同一连接固定落在同一个分片</strong>，<br />
+   分片内部仍按到期时间出队 ⇒ 同连接响应保序不变；不同连接并行发送，<br />
+   去掉"一个线程卡住全进程"的单点。环境变量 <code>CM941SIM_DELAY_SHARDS</code>（默认按核数 2~6，1 = 退回老行为）。<br />
+   实测（真发包，走未连接的"以太网 3"，不往被测网段灌流量）：<br />
+   - 空闲无竞争：1 片 528~546 个/s，2 片 780~817，4 片 625~1302，6 片 1323（<strong>1.5~2.5×</strong>，随跑动波动）；<br />
+   - 8 个竞争发送线程：1 片 64 个/s → 8 片 <strong>305 个/s（4.8×）</strong>；<br />
+   - 16 个竞争发送线程：1 片 43 个/s → 8 片 <strong>209 个/s（4.9×）</strong>。<br />
+   即：竞争越重、分片收益越大 —— 正好对着这次的现场（塌陷时发送线程被饿了 4~6 倍）。</li>
+<li><strong>把"延时响应"变成可观测指标</strong>：新增每 30 s 一行<br />
+<code>延时响应统计: 分片=… 周期内发送=… 平均服务=…ms 队列=… 峰值=… 累计=…</code><br />
+   （<code>CM941SIM_DELAY_STATS_LOG=0</code> 关闭）。下一轮抓包时这行直接区分<br />
+   "设备侧发送被饿死"（服务耗时 3~5 ms、队列 80~100）与"网关锁步/周期配置"（服务耗时正常）。</li>
+<li><strong>留了一个吞吐/时延的调节旋钮</strong>：<code>CM941SIM_VNET_SWITCH_INTERVAL_MS</code><br />
+   （默认 0.2 ms，为了压握手长尾）。GIL 敏感的路径上把它调回 1~5 ms 能把发送吞吐提高约 5 倍，<br />
+   代价是握手时延长尾变差；分片后两者不再强耦合，可按现场权衡。</li>
+</ol>
+<p><strong>本机基准脚本（可复跑）</strong>：项目标准脚本 <code>scripts\verify_delay_shards.py</code>（分片验证，PASS/FAIL）、<br />
+<code>_pcap_analysis/delay_sched_bench.py</code>（真实发包，含竞争线程矩阵与 GIL 切换间隔对比）、<br />
+<code>delay_shards_bench.py</code>（分片容量对比；默认走未连接的"以太网 3"）。</p>
+<p><strong>未决/待复测（诚实记录）</strong>：三档之间<strong>只有</strong>发送线程被饿死的程度不同，<br />
+但用现有证据<strong>没能确定 15:16 那两轮到底是谁在抢 GIL</strong>——同样的进程、同样 100 台设备、<br />
+同样的 10 ms 延迟、同样的 1 寄存器小报文、全程无丢包无发包失败。<br />
+下次复测建议：三档用<strong>同一套设备配置</strong>、抓包时<strong>同时记录模拟器宿主机的 CPU/线程数与<br />
+是否有抓包工具在同一网卡上抓包</strong>，并带上新加的 <code>延时响应统计</code> 行做 A/B。</p>
+<p><strong>新增 7 项守卫（297 → 304）</strong>：延时调度器已按连接分片且分片数可配、<br />
+分片池任务全部执行、同连接固定同分片且多连接确实散开、同连接两次响应按入队顺序发出、<br />
+延时响应统计可用、统计取走后清零（周期统计不会把历史累计当成本周期）、<br />
+分片缓存带分片数（换池/换分片数后重新散开，不会被旧缓存钉在同一分片）。</p>
+<p><strong>版本 v1.0.24 → v1.0.25</strong>：<code>python tests\test_optimizations.py</code> → <strong>304 项全通过</strong>；<br />
+<code>python scripts\build_release.py --onefile --no-clean</code> 打包（原生依赖自检<br />
+<code>_tkinter.pyd</code> / <code>tcl9tk90.dll</code> / <code>python314.dll</code> 逐字节一致 OK，<strong>没有清 Release/</strong>，<br />
+因为里面还有用户的运行日志与设备存档）；<br />
+交付物 <code>Release\CM941Sim_v1.0.25.exe</code>（17,754,566 字节，FileVersion 1.0.25，<br />
+SHA256 <code>6D54FA01A8606DBED16B3A5489F91688B25C24F1963DCCDCCB1F7F5B5908A1C1</code>），<br />
+Release 下只有一个 exe。打包版冒烟：<code>CM941SIM_SELFTEST=dialog:2</code> → 两次"打开创建对话框 →<br />
+销毁"全部成功、进程退出码 0（就是 §9.26 那个原生崩溃路径）；冒烟跑完把<br />
+<code>cm941sim.log</code> / 设备存档 / <code>cm941sim_crash.log</code> 还原成运行前的样子，不影响现场数据。</p>
+        </div>
+    </div>
+</body>
+</html>

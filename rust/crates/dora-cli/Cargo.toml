@@ -1,0 +1,10 @@
+[package]
+name = "dora-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Milestone t4: single-client DORA (DISCOVER-OFFER-REQUEST-ACK) over pcap + dhcproto"
+
+[dependencies]
+pcap.workspace = true
+dhcproto.workspace = true

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>CM941Sim GUI 改版 mockup（S2 · 假数据）</title>
+<style>
+:root{
+  --bg:#f5f5f5; --panel:#ffffff; --line:#d0d0d0; --fg:#1a1a1a; --dim:#666;
+  --acc:#0078d4; --ok:#107c10; --warn:#ca5010; --fail:#d13438;
+  --mono:Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+.mock-tag{position:fixed;right:10px;bottom:8px;color:#999;font-size:12px}
+.menu{background:#e9e9e9;padding:5px 12px;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:18px}
+.menu span{cursor:default}
+/* ① 状态总览栏 */
+.statusbar{display:flex;gap:18px;align-items:center;background:var(--panel);border-bottom:1px solid var(--line);
+  padding:8px 14px;font-size:13px;flex-wrap:wrap}
+.statusbar .item{display:flex;gap:6px;align-items:baseline}
+.statusbar .num{font-family:var(--mono);font-weight:600;font-size:15px}
+.statusbar .lbl{color:var(--dim)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.dot.g{background:var(--ok)}.dot.r{background:var(--fail)}.dot.y{background:var(--warn)}
+.sep{width:1px;height:20px;background:var(--line)}
+/* 主区 */
+main{display:flex;gap:8px;padding:8px;height:calc(100vh - 90px)}
+/* 左：设备 */
+.left{width:420px;flex:none;display:flex;flex-direction:column;gap:8px}
+.pane{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px}
+.pane h4{margin:0 0 6px;font-size:13px;color:var(--dim);font-weight:600}
+.nic{display:flex;gap:6px;align-items:center;font-size:13px}
+.nic select{flex:1;padding:3px 6px;border:1px solid var(--line)}
+button{padding:4px 12px;border:1px solid var(--line);background:#fafafa;cursor:pointer;font:inherit;font-size:13px;border-radius:3px}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.warn{color:var(--fail)}
+.filter-row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.filter-row input{flex:1;padding:4px 8px;border:1px solid var(--line);border-radius:3px;font:inherit}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{color:var(--dim);font-weight:600;text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12px}
+th:hover{color:var(--acc)}
+td{padding:3px 6px;border-bottom:1px solid #eee;font-family:var(--mono);font-size:12px}
+tr.run td:first-child{color:var(--ok)}
+tr.stopped td{color:var(--dim)}
+tr.err td:first-child{color:var(--fail)}
+tr.sel{background:#e5f1fb}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+/* 右：Notebook */
+.right{flex:1;display:flex;flex-direction:column;min-width:0}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);background:var(--panel);padding:6px 8px 0}
+.tabs div{padding:6px 16px;font-size:13px;color:var(--dim);border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0}
+.tabs .on{color:var(--acc);background:var(--bg);border-color:var(--line);font-weight:600}
+.tab-body{flex:1;background:var(--bg);border:1px solid var(--line);border-top:none;padding:10px;overflow:auto}
+.detail-kv{font-size:13px;line-height:1.9;font-family:var(--mono)}
+.detail-kv b{color:var(--dim);font-weight:400;display:inline-block;width:130px}
+/* 日志页 */
+.logctl{display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:13px;flex-wrap:wrap}
+.logctl input[type=text]{padding:3px 8px;border:1px solid var(--line);width:180px}
+.logctl select{padding:3px 6px;border:1px solid var(--line)}
+.logarea{font-family:var(--mono);font-size:12px;line-height:1.6;background:#1e1e1e;color:#d4d4d4;border-radius:4px;padding:10px;height:340px;overflow:auto}
+.logarea .w{color:#d7ba7d}.logarea .e{color:#f48771}.logarea .i{color:#9cdcfe}
+</style>
+</head>
+<body>
+<div class="mock-tag">CM941Sim GUI 改版 mockup · 假数据 · 仅看布局</div>
+<div class="menu"><span>文件</span><span>帮助</span></div>
+<div class="statusbar">
+  <span class="item"><i class="dot g"></i><span class="num" style="color:var(--ok)">运行 85</span><span class="lbl">/ 100 台</span></span>
+  <span class="sep"></span>
+  <span class="item"><span class="lbl">DHCP 就绪</span><span class="num">100</span></span>
+  <span class="sep"></span>
+  <span class="item"><span class="lbl">发送</span><span class="num">412/s</span></span>
+  <span class="item"><span class="lbl">延时池</span><span class="num">队列 2 · 服务 4.3ms</span></span>
+  <span class="sep"></span>
+  <span class="item"><span class="lbl">DHCP 失败</span><span class="num" style="color:var(--ok)">0</span></span>
+  <span class="item"><span class="lbl">网卡</span><span class="num">以太网</span></span>
+  <span style="flex:1"></span>
+  <span class="item"><span class="lbl">02:13:44 起运行</span></span>
+</div>
+<main>
+  <div class="left">
+    <div class="pane">
+      <div class="nic"><span>网卡</span><select><option>以太网 (Intel I226-V)</option></select><button>确认网卡</button></div>
+      <div style="margin-top:6px"><button class="primary" style="width:100%">批量创建设备…</button></div>
+    </div>
+    <div class="pane" style="flex:1;display:flex;flex-direction:column">
+      <h4>设备列表 <span style="float:right;font-weight:400">85 运行 · 15 停止 · 0 异常</span></h4>
+      <div class="filter-row">
+        <input placeholder="筛选：名称 / IP / MAC …">
+        <label style="font-size:12px;color:var(--dim)"><input type="checkbox"> 仅异常</label>
+        <button style="font-size:12px;padding:2px 8px">全选</button>
+      </div>
+      <table>
+        <tr><th>设备名称 ▾</th><th>类型</th><th>地址</th><th>状态</th></tr>
+        <tr class="run"><td>● Device0001</td><td>DHCP</td><td>10.10.5.11:502</td><td>运行中</td></tr>
+        <tr class="sel run"><td>● Device0002</td><td>DHCP</td><td>10.10.5.12:502</td><td>运行中</td></tr>
+        <tr class="sel run"><td>● Device0003</td><td>DHCP</td><td>10.10.5.13:502</td><td>运行中</td></tr>
+        <tr class="stopped"><td>○ Device0004</td><td>DHCP</td><td>—</td><td>已停止</td></tr>
+        <tr class="sel stopped"><td>○ Device0005</td><td>静态</td><td>192.168.1.100:502</td><td>已停止</td></tr>
+        <tr class="err"><td>● Device0006</td><td>DHCP</td><td>10.10.5.16:502</td><td>DHCP失败</td></tr>
+        <tr class="stopped"><td>○ Device0007</td><td>静态</td><td>192.168.1.101:502</td><td>已停止</td></tr>
+      </table>
+    </div>
+    <div class="pane">
+      <h4>对选中设备 <span style="color:var(--acc)">已选 3 台</span>（Ctrl/Shift 多选）</h4>
+      <div class="btns">
+        <button class="primary">启动</button><button>停止</button><button class="warn">删除</button>
+        <button>内存配置</button><button>寄存器</button>
+      </div>
+      <div style="font-size:12px;color:var(--dim);margin-top:6px">选中多台时按钮即批量执行（不再弹二级窗口）</div>
+    </div>
+  </div>
+  <div class="right">
+    <div class="tabs"><div>详情</div><div>内存配置</div><div>寄存器</div><div class="on">日志</div></div>
+    <div class="tab-body">
+      <div class="logctl">
+        级别 <select><option>全部</option><option>INFO+</option><option>WARNING+</option><option>仅 ERROR</option></select>
+        <input type="text" placeholder="关键字过滤…">
+        <button>⏸ 暂停滚动</button><button>清空</button><button>导出…</button>
+        <span style="color:var(--dim);font-size:12px">2,000 行上限 · 日志文件 20MB×5 轮转</span>
+      </div>
+      <div class="logarea">
+        <div class="i">[12:13:44] DHCP 设备 Device0001 获得租约 10.10.5.11，T1=7233s</div>
+        <div class="i">[12:13:44] DHCP 设备 Device0002 获得租约 10.10.5.12，T1=7451s</div>
+        <div class="i">[12:13:45] 延时响应统计：周期内发送 12360/30s，平均服务 4.3ms，队列 2</div>
+        <div class="w">[12:14:02] WARNING: Device0042 应答延迟 122ms（超过阈值 100ms）</div>
+        <div class="i">[12:14:05] Modbus 请求 10.10.5.13 fc=3 addr=30001 count=7 → 正常应答</div>
+        <div class="e">[12:14:31] ERROR: Device0006 DHCP 续约失败，进入退避（300s 后重试）</div>
+        <div class="i">[12:14:44] 写口统计：最大 0.9ms，分片 8/8 空闲</div>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

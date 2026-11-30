@@ -1,0 +1,7 @@
+# F2/F3（t15, rev-t14）：smoltcp 0.12 build.rs 生成的默认容量对双网关跨池场景不够：
+#   IFACE_MAX_ADDR_COUNT 默认 = 2 ⇒ 幻影 IP + 双池两租约 = 3 个地址，第 3 个被静默丢弃
+#   （add_ipv4 push Err 被吞，实测复现）。经 [env] 覆盖 build 脚本常量。
+# 改动后需 cargo clean -p smoltcp 或 touch 触发 rebuild。
+[env]
+SMOLTCP_IFACE_MAX_ADDR_COUNT = "8"
+SMOLTCP_IFACE_MAX_ROUTE_COUNT = "8"

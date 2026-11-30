@@ -1,0 +1,37 @@
+<?xml version='1.0' encoding='utf-8'?>
+<CMDBDeviceCollection>
+	<version>1.0</version>
+	<exportTime>2026-04-16 15:43:07</exportTime>
+	<deviceCount>1</deviceCount>
+	<Devices>
+		<Device>
+			<device_id>192.168.1.100:502</device_id>
+			<device_type>静态IP</device_type>
+			<name>Device-1</name>
+			<addr>192.168.1.100</addr>
+			<port>502</port>
+			<memory_config>
+				<coils>
+					<count>10</count>
+					<mode>flip</mode>
+					<value>0</value>
+				</coils>
+				<disinput>
+					<count>10</count>
+					<mode>fixed</mode>
+					<value>1</value>
+				</disinput>
+				<holdreg>
+					<count>10</count>
+					<mode>decrement</mode>
+					<value>0</value>
+				</holdreg>
+				<inputreg>
+					<count>10</count>
+					<mode>increment</mode>
+					<value>0</value>
+				</inputreg>
+			</memory_config>
+		</Device>
+	</Devices>
+</CMDBDeviceCollection>

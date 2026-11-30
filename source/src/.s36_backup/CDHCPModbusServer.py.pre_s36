@@ -1,0 +1,4219 @@
+import socket
+import threading
+import uuid
+import time
+import struct
+import random
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from scapy.all import *
+from scapy.layers.dhcp import DHCP, BOOTP
+from scapy.layers.l2 import Ether
+from scapy.layers.inet import IP, UDP, TCP
+from copy import deepcopy as deepcopy
+import platform
+import heapq
+import json
+import os
+import zlib
+from core import syscmd
+import re
+from global_timer import GlobalTimer
+from sim_logger import logger
+from modbus_framing import ModbusTcpFramer, process_frames
+from handler import normalize_address_map, mapped_address
+from virtual_net import get_dispatcher, release_dispatcher, stop_all_dispatchers
+
+STOPED = -1
+READY = 0
+RUNNING = 1
+
+# ------------------------------------------------------------------ 发送统计与自愈
+# 现场日志里出现过这类偶发但危险的错误（发包链路坏掉后设备就"哑"了）：
+#     ERROR: 全局sendp发送失败: malloc: Not enough space
+#     ERROR: 全局sendp发送失败: Error opening adapter: 系统资源不足，无法完成请求的服务。
+#     ERROR: 全局sendp发送失败: Error opening adapter: 句柄无效。
+# 这里统一包装 sendp：
+#   1. 统计成功/失败/连续失败次数，只在"首次失败 / 每 SEND_FAIL_SUMMARY_INTERVAL_S 汇总 / 恢复"
+#      时记日志，不会因为偶发错误刷屏；
+#   2. 连续失败达到 SEND_FAIL_RESET_THRESHOLD 次时，尝试清掉 scapy 缓存的**发送** socket
+#      （下一次 sendp 会重新打开网卡句柄）；只动发送 socket，不碰嗅探用的 L2listen；
+#   3. get_send_stats() 供界面/排查时查看累计情况。
+SEND_FAIL_SUMMARY_INTERVAL_S = 300.0
+SEND_FAIL_RESET_THRESHOLD = 5
+
+_send_stats = {
+    'sent': 0,
+    'failed': 0,
+    'consecutive_fail': 0,
+    'reset_attempts': 0,
+    'last_error': None,
+    'last_summary_at': 0.0,
+}
+_send_lock = threading.Lock()
+
+
+# ------------------------------------------------------- 导出用的内存视图（纯函数）
+# export_to_xml 需要一份"内存视图"来读属性值：运行中的设备用连接里的内存，
+# 没运行的设备过去只能退化成一块写死 1024 字节的临时内存 —— 而属性偏移到 41001
+# 起（字节偏移 2000+）早就越界，于是"没启动的设备"导出的 XML 属性全是空的。
+EXPORT_FIXED_NEED_BYTES = 2200      # 固定属性区最大字节偏移（41023+128 → 2172）留余量
+DEFAULT_REGISTER_VALUE = 136        # 非 XML 设备的寄存器默认值（与设备内存初始化一致）
+
+
+def _export_memory_size(address_maps=None):
+    """
+    导出需要覆盖的字节数：固定属性区 + 地址映射里最大的那个地址。
+
+    线圈/离散输入在这套内存里是**1 字节 1 个**；保持/输入寄存器是 2 字节 1 个，
+    因此寄存器按 (地址-40001)*2 折算成字节偏移（与 export_to_xml 的取数方式一致）。
+    """
+    need = EXPORT_FIXED_NEED_BYTES
+    if isinstance(address_maps, dict):
+        for mem_type, maps in address_maps.items():
+            rmap = maps.get('reverse_map') if isinstance(maps, dict) else None
+            if not isinstance(rmap, dict) or not rmap:
+                continue
+            try:
+                top = max(int(k) for k in rmap.keys())
+            except (TypeError, ValueError):
+                continue
+            if mem_type in ('holdreg', 'inputreg'):
+                span = (top - 40001 + 1) * 2
+            else:
+                span = top
+            need = max(need, span + 256)      # 尾巴留一个最长属性的余量
+    return need
+
+
+def build_export_memory(mem=None, address_maps=None):
+    """
+    构造 export_to_xml 用的内存视图（纯函数，不依赖 scapy，可离线测试）。
+
+    - 服务端已有配置内存（`mem` 非空）时**直接用它**：那才是设备的真实配置值
+      （运行中的设备有 `conn.mem`，没运行的设备只有这份 `self.mem`）；
+    - 缺的类型按 `_export_memory_size()` 补临时内存，尺寸跟着地址映射走，
+      不再是写死的 1024 字节。
+    """
+    size = _export_memory_size(address_maps)
+    view = dict(mem) if isinstance(mem, dict) else {}
+    for key in ('coils', 'disinput'):
+        if not isinstance(view.get(key), (bytes, bytearray)):
+            view[key] = bytearray(b'\x01') * size
+    pair = struct.pack('>H', DEFAULT_REGISTER_VALUE)
+    reg = bytearray(pair[0] if i % 2 == 0 else pair[1] for i in range(size))
+    for key in ('holdreg', 'inputreg'):
+        if not isinstance(view.get(key), (bytes, bytearray)):
+            view[key] = bytearray(reg)
+    return view
+
+
+def get_send_stats():
+    """获取发包统计（累计成功/失败/连续失败/自愈次数/最近一次错误）"""
+    with _send_lock:
+        return dict(_send_stats)
+
+
+def _reset_l2_socket_cache(iface=None):
+    """
+    清掉 scapy 缓存的发送 socket，促使下次 sendp 重新打开网卡句柄。
+
+    只处理 conf.L2socket（发送用），不动 conf.L2listen（嗅探用），避免影响正在抓包的线程。
+    结构不认识/操作失败都只是跳过并返回 False，绝不抛异常。
+    """
+    try:
+        from scapy.config import conf
+        socket_cls = getattr(conf, 'L2socket', None)
+        instances = getattr(socket_cls, 'instances', None)
+        if not isinstance(instances, dict):
+            return False
+
+        # scapy 的缓存可能是 {cls: {args: sock}} 或 {(cls, args): sock}，两种都兼容
+        removed = 0
+        for key in list(instances.keys()):
+            entry = instances.get(key)
+            if isinstance(entry, dict):
+                for sub_key in list(entry.keys()):
+                    sock = entry.pop(sub_key)
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+                    removed += 1
+            elif entry is not None:
+                instances.pop(key, None)
+                try:
+                    entry.close()
+                except Exception:
+                    pass
+                removed += 1
+        return removed > 0
+    except Exception:
+        return False
+
+
+def tcp_payload_bytes(packet):
+    """
+    取 TCP 段的**真实负载**字节（忽略以太网最短帧补齐出来的 `Padding`）。
+
+    为什么必须有这个函数（2026-09-16 抓包定位，见 `capture2_分析报告.md` §5）：
+
+    - 对端（CM941 网关用 lwIP）的**纯 ACK 帧只有 54 字节**，网卡按以太网最短帧补到 60 字节；
+    - scapy 解析这种帧时会把尾部 6 字节当成一个独立的 `Padding` 层，
+      于是 `bytes(packet[TCP].payload)` 会返回 **6 字节"幻影数据"**；
+    - 原来的 `handle_data()` 直接用它，把每个纯 ACK 都当成 6 字节数据，
+      `expected_seq` 一路 +6；等真正的 12 字节 Modbus 请求（66 字节帧、无填充）到达时
+      `seq < expected`，被判成"重传/乱序"丢弃 → **设备只回 ACK、永不响应**；
+    - 同时设备回的 `ack = snd_nxt + 6` 确认了网关没发过的字节，lwIP 回空 ACK 挑战，
+      形成 42% 帧都是纯 ACK 的"ACK 风暴"。
+
+    取值规则：以 IP 总长为准反推 TCP 负载长度（最可靠，不依赖 scapy 的分层猜测），
+    取不到 IP 层时退化为"剔除 Padding 层"。
+    """
+    tcp = packet[TCP]
+    data = bytes(tcp.payload) if tcp.payload else b''
+    if not data:
+        return b''
+    if IP in packet:
+        try:
+            true_len = int(packet[IP].len) - packet[IP].ihl * 4 - tcp.dataofs * 4
+        except (AttributeError, TypeError, ValueError):
+            true_len = None
+        if true_len is not None:
+            return data[:true_len] if true_len > 0 else b''
+    # 取不到 IP 层时退化为"剔除 Padding 层"。注意：scapy.all 的 * 导入不含 Padding，
+    # 所以按层名取（getlayer('Padding')），不要直接引用 Padding 这个名字。
+    pad_layer = packet.getlayer('Padding') if hasattr(packet, 'getlayer') else None
+    pad = bytes(pad_layer) if pad_layer is not None else b''
+    if pad and data.endswith(pad):
+        data = data[:-len(pad)]
+    return data
+
+
+# ------------------------------------------------------------------ 延时池度量阈值
+# 2026-09-20 增补（session26 两轮 100 台复测暴露："它慢的时候自己不知道，日志里的指标
+# 也看不见瓶颈"）。判读口径见 _DelaySchedulerPool._stats_loop 的 docstring。
+DELAY_WAIT_SAMPLE_CAP = 4096        # 每周期"排队等待"样本上限（蓄水池抽样，内存有界）
+DELAY_QUEUE_WARN_PER_SHARD = 10     # 每分片平均积压超过这个数，判定池在排队（饱和）
+DELAY_BASELINE_WINDOW_S = 60.0      # 用启动后前 N 秒的服务时间中位数作性能基线
+DELAY_DEGRADE_FACTOR = 3.0          # 服务时间超过基线这么多倍就打一次 WARN
+DELAY_SATURATION_WARN_INTERVAL_S = 60.0     # 饱和 WARNING 的最小间隔（防每 30s 刷屏）
+
+
+def _percentile(values_ns, pct):
+    """样本分位（输入 ns，返回 ms）；空样本返回 0.0"""
+    if not values_ns:
+        return 0.0
+    ordered = sorted(values_ns)
+    index = int(round((pct / 100.0) * (len(ordered) - 1)))
+    index = max(0, min(index, len(ordered) - 1))
+    return ordered[index] / 1e6
+
+
+def _median(values):
+    """中位数（空列表返回 0.0）"""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+class _DelayScheduler:
+    """
+    单线程延时调度器 —— 替代"每个响应一个 `threading.Timer`"。
+
+    为什么需要它（2026-09-16，对着 capture4 的长尾查出来的）：
+
+    - 现场 `response_delay` 是 10 ms，也就是**每个响应都要等 10 ms 再发**；
+      原来的实现是 `threading.Timer(0.01, ...)` = **每个响应创建一个线程**，
+      100 请求/秒就是每秒上百个线程的创建与销毁，叠加 GIL 争用，
+      实测握手/响应时延的 p99 出现 150~260 ms 的毛刺（网关窗口最小可选 20 ms）。
+    - 现在全部延时任务进同一个堆 + 单调度线程，按到期时间顺序执行：
+      不再有线程创建开销，同一连接的响应仍按到期先后发送（保序不变）。
+
+    取消用"世代号"：连接关闭时把世代号 +1，旧任务到点后自查过期即丢弃。
+
+    服务耗时统计（2026-09-18 三档周期查性能问题加的）：每个任务的**墙钟执行耗时**
+    （scapy 构包 + sendp）累加，交给 _DelaySchedulerPool 定期打一行日志。
+    现场 100ms/50ms 档"每响应 4.3 ms"就是这个数 —— 空闲时它只有 0.7~1.1 ms，
+    差出来的部分是线程被抢 GIL 饿掉的时间，一眼就能分清"设备侧发送被饿死"
+    还是"网关锁步/周期配置"问题。
+    """
+
+    def __init__(self):
+        self._heap = []
+        self._sequence = 0
+        self._condition = threading.Condition()
+        self._thread = None
+        self._done = 0                  # 已执行任务数
+        self._busy_ns = 0               # 已执行任务的墙钟耗时合计
+        self._max_pending = 0           # 队列深度峰值
+        # 排队等待（2026-09-20 增补）：任务"真正开始"晚于"应发时刻"的那部分时间。
+        # 这是"池内平均服务"看不见的那一段 —— session26 里池内 24 ms / 线上 351 ms 的差。
+        self._wait_ns = []              # 本周期等待样本（蓄水池抽样，上限 DELAY_WAIT_SAMPLE_CAP）
+        self._wait_seen = 0             # 本周期进入抽样器的任务数（抽样分母）
+        self._max_wait_ns = 0           # 本周期最大等待（全量，不受抽样影响）
+        # 服务时间分位（2026-09-20 增补）：只看均值分不清"全部慢"与"少数极慢"。
+        # session30 退化期的形态是"均值紧聚 ~21ms + 等待 p50 涨到 ~300ms" ⇒ 疑似重尾 + 队列堆积，
+        # 所以要把**服务时间本身**的分位也记下来（同一套蓄水池抽样）。
+        self._svc_ns = []
+        self._svc_seen = 0
+        self._max_svc_ns = 0
+
+    def schedule(self, delay, func, *args):
+        """安排一个延时任务（返回任务号，仅用于诊断）"""
+        with self._condition:
+            self._sequence += 1
+            job = self._sequence
+            delay = max(0.0, float(delay))
+            # 第 5 个元素是 perf_counter 口径的"应发时刻"，只用于量排队等待（见 _loop）：
+            # Windows 上 time.monotonic() 在部分 Python 版本只有 ~15.6 ms 分辨率
+            # （GetTickCount64），量不出亚毫秒排队；perf_counter 在所有版本都是高分辨率。
+            heapq.heappush(self._heap,
+                           (time.monotonic() + delay, job, func, args,
+                            time.perf_counter() + delay))
+            if len(self._heap) > self._max_pending:
+                self._max_pending = len(self._heap)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name='cm941sim-delay',
+                                                daemon=True)
+                self._thread.start()
+            else:
+                self._condition.notify()
+            return job
+
+    def pending(self):
+        with self._condition:
+            return len(self._heap)
+
+    def take_stats(self):
+        """
+        取走并清零统计。
+
+        :return: (已执行数, 耗时合计秒, 队列深度峰值, 等待样本, 等待分母, 最大等待秒,
+                  服务样本, 服务分母, 最大服务秒)
+        """
+        with self._condition:
+            out = (self._done, self._busy_ns / 1e9, self._max_pending,
+                   self._wait_ns, self._wait_seen, self._max_wait_ns / 1e9,
+                   self._svc_ns, self._svc_seen, self._max_svc_ns / 1e9)
+            self._done = 0
+            self._busy_ns = 0
+            self._max_pending = len(self._heap)
+            self._wait_ns = []
+            self._wait_seen = 0
+            self._max_wait_ns = 0
+            self._svc_ns = []
+            self._svc_seen = 0
+            self._max_svc_ns = 0
+            return out
+
+    def _record_wait(self, wait_ns):
+        """
+        记录一次排队等待（调用方需持有 `_condition`）。
+
+        样本用蓄水池抽样（Algorithm R）保留在 `_wait_ns` 里：pool 的周期统计要对
+        "本周期所有任务"算分位，但一个周期几万个任务全留会白占内存；抽样保证内存
+        有界而分位估计无偏。峰值单独用全量 `_max_wait_ns`，不受抽样影响。
+        """
+        if wait_ns < 0:
+            wait_ns = 0
+        if wait_ns > self._max_wait_ns:
+            self._max_wait_ns = wait_ns
+        self._wait_seen += 1
+        if len(self._wait_ns) < DELAY_WAIT_SAMPLE_CAP:
+            self._wait_ns.append(wait_ns)
+            return
+        pick = random.randrange(self._wait_seen)
+        if pick < DELAY_WAIT_SAMPLE_CAP:
+            self._wait_ns[pick] = wait_ns
+
+    def _record_service(self, svc_ns):
+        """记录一次服务耗时（调用方需持有 `_condition`；抽样策略同 `_record_wait`）"""
+        if svc_ns < 0:
+            svc_ns = 0
+        if svc_ns > self._max_svc_ns:
+            self._max_svc_ns = svc_ns
+        self._svc_seen += 1
+        if len(self._svc_ns) < DELAY_WAIT_SAMPLE_CAP:
+            self._svc_ns.append(svc_ns)
+            return
+        pick = random.randrange(self._svc_seen)
+        if pick < DELAY_WAIT_SAMPLE_CAP:
+            self._svc_ns[pick] = svc_ns
+
+    def _loop(self):
+        while True:
+            with self._condition:
+                if not self._heap:
+                    self._condition.wait(1.0)
+                    continue
+                due, job, func, args, due_pc = self._heap[0]
+                remaining = due - time.monotonic()
+                if remaining > 0:
+                    self._condition.wait(min(1.0, remaining))
+                    continue
+                heapq.heappop(self._heap)
+            started = time.perf_counter()
+            wait_ns = int((started - due_pc) * 1e9)     # 排队等待（>=0；正常为 0）
+            try:
+                func(*args)
+            except Exception as e:                       # noqa: BLE001
+                logger.error(f"延时任务执行失败: {type(e).__name__}: {e}")
+            with self._condition:
+                self._done += 1
+                svc_ns = int((time.perf_counter() - started) * 1e9)
+                self._busy_ns += svc_ns
+                self._record_wait(wait_ns)
+                self._record_service(svc_ns)
+
+
+class _DelaySchedulerPool:
+    """
+    按连接分片的延时调度器池 —— 取代"全进程只有一个调度线程"。
+
+    为什么需要（2026-09-18，对着三档周期抓包查出）：
+
+    - 现场 `response_delay` 默认 10 ms（GUI 默认值），也就是**每个响应都走延时通道**；
+      而 `_DelayScheduler` 是**进程级单例**，所有设备的延迟响应都由**同一个线程**
+      构建 scapy 包 + `sendp` 发出 —— 全进程延迟响应的吞吐被钉死在
+      "单线程构建+发包"的速度上（本机实测空闲 1393 个/s）。
+    - 单线程一旦被别的线程抢 GIL 就会被饿死：实测同样的发包工作，1 个线程 1393 个/s，
+      4 个竞争线程时只剩 397 个/s，24 个竞争线程时只剩 **21 个/s**
+      （`_pcap_analysis/delay_sched_bench_out.md`）。现场 100 台设备的
+      100ms/50ms 档实测每响应 4.3 ms（≈185 个/s），正好落在这个区间。
+    - 网关对每台设备"一条命令在途"，于是单台有效周期 = 100 / 容量：
+      容量 500+/s 时 200 ms 档达标（实测 p50 15 ms），容量掉到 185/s 时
+      周期锁死 540 ms、100 ms 档只兑现 18 %。
+
+    分片规则：**同一连接**的任务固定进同一个分片（分片内仍按到期时间出队），
+    所以同一连接的响应保序不变（TCP 字节流顺序不变）；不同连接之间并行发送，
+    全进程容量随分片数上浮。分片键取四元组，用 crc32 而不是 hash()
+    （后者每进程随机，跨进程不可复现）。
+
+    环境变量：CM941SIM_DELAY_SHARDS（默认按核数 2~6，1 = 退回单线程老行为）
+    """
+
+    def __init__(self, shards=None):
+        self._shards = [_DelayScheduler() for _ in range(max(1, int(shards or DELAY_SHARDS)))]
+        self._total_sent = 0
+        self._stats_thread = None
+        self._log_interval = _delay_stats_interval()
+
+    def __len__(self):
+        return len(self._shards)
+
+    def shard_count(self):
+        return len(self._shards)
+
+    @staticmethod
+    def _connection_key(owner):
+        """连接的稳定身份（四元组）；取不到返回 None（退回 0 号分片）"""
+        try:
+            return '%s:%s|%s:%s' % (owner.server_ip, owner.server_port,
+                                    owner.client_ip, owner.client_port)
+        except AttributeError:
+            return None
+
+    def _shard_for(self, func):
+        """
+        选分片：bound method 的 `__self__` 就是连接对象；分片号缓存在连接上，
+        避免每个响应都算一次 crc32。缓存要**连同分片数**一起记：分片数变了
+        （换池/改配置）就得重算，否则旧缓存会把所有连接都钉在同一个分片上。
+        """
+        owner = getattr(func, '__self__', None)
+        if owner is None:
+            return self._shards[0]
+        count = len(self._shards)
+        index = getattr(owner, '_delay_shard', None)
+        if index is None or getattr(owner, '_delay_shard_mod', None) != count:
+            key = self._connection_key(owner)
+            index = zlib.crc32(key.encode('utf-8')) % count if key else 0
+            try:
+                owner._delay_shard = index
+                owner._delay_shard_mod = count
+            except Exception:                            # noqa: BLE001
+                pass
+        return self._shards[index % count]
+
+    def schedule(self, delay, func, *args):
+        """安排一个延时任务（同一连接保序；不同连接可并行）"""
+        if self._log_interval > 0 and self._stats_thread is None:
+            self._stats_thread = threading.Thread(target=self._stats_loop,
+                                                  name='cm941sim-delay-stats', daemon=True)
+            self._stats_thread.start()
+        return self._shard_for(func).schedule(delay, func, *args)
+
+    def pending(self):
+        """所有分片里未执行的任务数（诊断/测试用）"""
+        return sum(shard.pending() for shard in self._shards)
+
+    def shards(self):
+        """分片快照（诊断/测试用）"""
+        return list(self._shards)
+
+    def stats(self):
+        """
+        取走并汇总各分片统计（会清零周期计数）。
+
+        :return: dict(shards, jobs, busy_s, avg_ms, queued, peak, total,
+                      wait_p50_ms, wait_p95_ms, wait_max_ms, wait_samples, wait_seen,
+                      capacity_per_s, expected_wait_ms)
+
+        2026-09-20 新增的三个量（判读口径见 `_stats_loop`）：
+        - `wait_p50_ms/p95_ms/max_ms`：**排队等待**分位 —— 任务真正开始 - 应发时刻，
+          不含人为 `response_delay`。这是"池内平均服务"看不见的那一段。
+        - `capacity_per_s`：理论容量 = 分片数 ÷ 池内平均服务时间。
+        - `expected_wait_ms`：预计等待 = (队列 ÷ 分片) × 平均服务。
+        """
+        jobs = 0
+        busy = 0.0
+        peak = 0
+        queued = 0
+        waits = []
+        wait_seen = 0
+        max_wait_s = 0.0
+        svcs = []
+        svc_seen = 0
+        max_svc_s = 0.0
+        for shard in self._shards:
+            (done, busy_s, shard_peak, shard_waits, shard_seen, shard_max_wait_s,
+             shard_svcs, shard_svc_seen, shard_max_svc_s) = shard.take_stats()
+            jobs += done
+            busy += busy_s
+            peak = max(peak, shard_peak)
+            queued += shard.pending()
+            waits.extend(shard_waits)
+            wait_seen += shard_seen
+            if shard_max_wait_s > max_wait_s:
+                max_wait_s = shard_max_wait_s
+            svcs.extend(shard_svcs)
+            svc_seen += shard_svc_seen
+            if shard_max_svc_s > max_svc_s:
+                max_svc_s = shard_max_svc_s
+        self._total_sent += jobs
+        shards = len(self._shards)
+        avg_ms = (busy / jobs * 1000.0) if jobs else 0.0
+        # 池是**进程级共享**的（同一连接固定落一个分片，但分片数就是全进程上限），
+        # 所以一饱和就是 100 台齐慢 —— 这就是 session26 里"27 ms → 351 ms"的机制。
+        capacity_per_s = (shards / (avg_ms / 1000.0)) if avg_ms > 0 else 0.0
+        expected_wait_ms = (queued / shards) * avg_ms if shards else 0.0
+        return {
+            'shards': shards,
+            'jobs': jobs,
+            'busy_s': busy,
+            'avg_ms': avg_ms,
+            'queued': queued,
+            'peak': peak,
+            'total': self._total_sent,
+            'wait_p50_ms': _percentile(waits, 50),
+            'wait_p95_ms': _percentile(waits, 95),
+            'wait_max_ms': max_wait_s * 1000.0,
+            'wait_samples': len(waits),
+            'wait_seen': wait_seen,
+            'svc_p50_ms': _percentile(svcs, 50),
+            'svc_p95_ms': _percentile(svcs, 95),
+            'svc_max_ms': max_svc_s * 1000.0,
+            'svc_samples': len(svcs),
+            'svc_seen': svc_seen,
+            'capacity_per_s': capacity_per_s,
+            'expected_wait_ms': expected_wait_ms,
+        }
+
+    def _log_topology(self):
+        """
+        启动时打印一次"这台机器是怎么配的"（B 项）。
+
+        判读任何一轮复测之前先看这行：延时池分片、嗅探分片/worker、GIL 切换间隔。
+        以前这些只散在文档里，且 **GIL 切换那一项文档声称 0.2 ms 已生效、实测一直是
+        默认 5 ms**（死旋钮，2026-09-20 修，见 `virtual_net._env_float` 处的注释）——
+        所以这里打的是**实测生效值** `SWITCH_INTERVAL_APPLIED_MS`，不是配置值。
+        """
+        try:
+            import virtual_net as _vnet
+            vnet = ('嗅探分片=%d workers=%d 嗅探队列=%d GIL切换=%.3fms'
+                    % (_vnet.SHARDS, _vnet.WORKERS, _vnet.QUEUE_SIZE,
+                       _vnet.SWITCH_INTERVAL_APPLIED_MS))
+        except Exception as e:                            # noqa: BLE001
+            vnet = '嗅探拓扑不可用(%s)' % type(e).__name__
+        try:
+            cpus = os.cpu_count() or 0
+        except Exception:                                 # noqa: BLE001
+            cpus = 0
+        logger.info('延时响应池启动: 延时池分片=%d 本机核数=%s %s'
+                    % (len(self._shards), cpus, vnet))
+
+    def _stats_loop(self):
+        """
+        周期打印一行"延时响应统计"（默认 30 s，CM941SIM_DELAY_STATS_LOG=0 关闭）。
+
+        现场判读（三档周期那次就是靠这几个数定性的）：
+        - 平均服务耗时 ≈ 0.7~1.1 ms：正常（就是 scapy 构包 + sendp 的耗时）；
+        - 平均服务耗时 3~5 ms 且队列常年 80~100：发送线程被抢 GIL 饿掉了，
+          此时"设备侧总应答能力"会掉到 ~185 个/s，100 台锁步 ⇒ 单台周期 ~540 ms；
+        - 队列为 0 而速率上不去：瓶颈不在发送侧，去查嗅探/worker 或网关。
+
+        2026-09-20 增补（session26 两轮 100 台复测的教训：**它慢的时候自己不知道**）：
+
+        - **等待 p50/p95/max**（A）：任务真正开始 - 应发时刻 = 排队等待，不含人为
+          `response_delay`。session26 里池内"平均服务"只有 24 ms、线上往返却是
+          351 ms，差的就是这一段（算术：队列 87 ÷ 分片 6 × 27 ms ≈ 390 ms）。
+          只有这一项能当场把"设备侧排队"和"网关慢"分开。
+        - **理论容量 / 预计等待 + 饱和 WARNING**（B）：容量 = 分片 ÷ 平均服务。
+          发送率贴着容量、或队列积压持续超过阈值 ⇒ 池已饱和 ⇒ **这一轮的响应率、
+          零请求台数、吞吐都不可比**，必须当场说出来（否则会当成固件回归）。
+        - **性能基线**（D）：用启动后前 `DELAY_BASELINE_WINDOW_S` 秒的服务时间中位数
+          作基线，之后超过 `DELAY_DEGRADE_FACTOR` 倍打一次 WARN，并说明"本轮数据
+          与基线轮不可比"。session26 那轮就是 100 台 + 抓包 + eclipse + 分析脚本同机，
+          把池内服务从 4.4 ms 推到 24~28 ms —— 复测人员当场就该看到这个 WARN。
+        """
+        started = time.monotonic()
+        last = started
+        baseline_samples = []
+        baseline_ms = None
+        degrade_warned = False
+        last_saturation_warn = 0.0
+        self._log_topology()
+        while True:
+            time.sleep(self._log_interval)
+            try:
+                s = self.stats()
+            except Exception as e:                       # noqa: BLE001
+                logger.error(f"延时响应统计失败: {type(e).__name__}: {e}")
+                continue
+            now = time.monotonic()
+            period_s = max(1e-6, now - last)
+            last = now
+            elapsed = now - started
+            if not s['jobs']:
+                continue
+            rate = s['jobs'] / period_s
+            # 原字段顺序保持不变（analysis/_simstats.py、_simcap.py 按这个顺序解析），
+            # 新字段一律追加在行尾。
+            logger.info('延时响应统计: 分片=%d 周期内发送=%d 平均服务=%.2fms 队列=%d 峰值=%d 累计=%d '
+                        '发送率=%.0f/s 等待p50=%.1fms 等待p95=%.1fms 等待max=%.1fms '
+                        '理论容量=%.0f/s 预计等待=%.0fms '
+                        '服务p50=%.1fms 服务p95=%.1fms 服务max=%.1fms'
+                        % (s['shards'], s['jobs'], s['avg_ms'], s['queued'], s['peak'], s['total'],
+                           rate, s['wait_p50_ms'], s['wait_p95_ms'], s['wait_max_ms'],
+                           s['capacity_per_s'], s['expected_wait_ms'],
+                           s['svc_p50_ms'], s['svc_p95_ms'], s['svc_max_ms']))
+
+            # B：饱和告警（发送率贴容量，或每分片积压超阈值）
+            saturated = bool(
+                (s['capacity_per_s'] > 0 and rate >= 0.9 * s['capacity_per_s'])
+                or (s['shards'] and s['queued'] / s['shards'] >= DELAY_QUEUE_WARN_PER_SHARD))
+            if saturated and (now - last_saturation_warn) >= DELAY_SATURATION_WARN_INTERVAL_S:
+                last_saturation_warn = now
+                logger.warning(
+                    '延时响应池接近饱和: 发送率=%.0f/s ≈ 理论容量=%.0f/s'
+                    '(分片=%d ÷ 平均服务=%.2fms), 队列=%d(每分片 %.1f 个) ⇒ 预计排队等待≈%.0fms。'
+                    '本轮的响应率/零请求台数/吞吐都不可比, 先排除主机负载'
+                    '(关掉并行抓包/编译/分析)再复测。'
+                    % (rate, s['capacity_per_s'], s['shards'], s['avg_ms'],
+                       s['queued'], s['queued'] / s['shards'], s['expected_wait_ms']))
+
+            # D：性能基线自检（前 60 s 建基线，之后 >3× 告警一次）
+            if elapsed <= DELAY_BASELINE_WINDOW_S:
+                if s['avg_ms'] > 0:
+                    baseline_samples.append(s['avg_ms'])
+                continue
+            if baseline_ms is None:
+                baseline_ms = _median(baseline_samples) or s['avg_ms']
+                logger.info('延时响应池性能基线: 前 %.0fs 服务时间中位=%.2fms'
+                            '(之后超过 %.1f 倍会告警)'
+                            % (DELAY_BASELINE_WINDOW_S, baseline_ms, DELAY_DEGRADE_FACTOR))
+            if baseline_ms > 0 and s['avg_ms'] > DELAY_DEGRADE_FACTOR * baseline_ms:
+                if not degrade_warned:
+                    degrade_warned = True
+                    logger.warning(
+                        '延时响应池服务时间退化: 本周期 %.2fms = 基线 %.2fms 的 %.1f 倍'
+                        '(阈值 %.1f 倍) ⇒ 主机负载变重(100 台 + 抓包 + 编译 + 分析同机),'
+                        '本轮数据与基线轮不可比。'
+                        % (s['avg_ms'], baseline_ms, s['avg_ms'] / baseline_ms,
+                           DELAY_DEGRADE_FACTOR))
+            elif degrade_warned and s['avg_ms'] < 1.5 * baseline_ms:
+                degrade_warned = False                   # 恢复了，允许下次再报
+
+
+def _default_delay_shards():
+    """
+    默认分片数：按核数 2~6。每台设备的延迟响应都被这一层串行化过，
+    分片数直接决定全进程延迟响应容量的上限，所以核多就多分几片。
+    """
+    try:
+        value = int(str(os.environ.get('CM941SIM_DELAY_SHARDS', '')).strip() or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value > 0:
+        return value
+    try:
+        cpus = os.cpu_count() or 4
+    except Exception:                                    # noqa: BLE001
+        cpus = 4
+    return min(6, max(2, cpus // 3))
+
+
+DELAY_SHARDS = _default_delay_shards()
+
+
+def _delay_stats_interval():
+    """延时响应统计日志间隔（秒，0=关闭；默认 30，与共享嗅探器统计同频）"""
+    try:
+        return max(0, int(str(os.environ.get('CM941SIM_DELAY_STATS_LOG', '')).strip() or 30))
+    except (TypeError, ValueError):
+        return 30
+
+
+_delay_scheduler = _DelaySchedulerPool()
+
+
+def safe_sendp(packet, iface=None, verbose=False):
+    """
+    带统计与自愈的 sendp。
+
+    :return: True=发送成功，False=失败（已计数并按策略记录日志）
+    """
+    global _send_stats
+    try:
+        sendp(packet, iface=iface, verbose=verbose)      # 真正发送（注意：这里不能再调 safe_sendp）
+    except Exception as e:
+        with _send_lock:
+            _send_stats['failed'] += 1
+            _send_stats['consecutive_fail'] += 1
+            _send_stats['last_error'] = f"{type(e).__name__}: {e}"
+            consecutive = _send_stats['consecutive_fail']
+            need_summary = False
+            if consecutive == 1:
+                need_summary = True
+            elif time.time() - _send_stats['last_summary_at'] >= SEND_FAIL_SUMMARY_INTERVAL_S:
+                need_summary = True
+            if need_summary:
+                _send_stats['last_summary_at'] = time.time()
+        if need_summary:
+            logger.error(f"发包失败（累计{_send_stats['failed']}次，连续{consecutive}次）: {e}")
+        if consecutive and consecutive % SEND_FAIL_RESET_THRESHOLD == 0:
+            logger.warning(f"发包连续失败 {consecutive} 次，尝试重建网卡发送句柄…")
+            if _reset_l2_socket_cache(iface):
+                with _send_lock:
+                    _send_stats['reset_attempts'] += 1
+                logger.warning("已清除scapy发送socket缓存，下次发包会重新打开网卡句柄")
+            else:
+                logger.warning("未能重建网卡句柄（scapy缓存结构不识别），"
+                               "建议检查Npcap是否正常或重启程序")
+        return False
+
+    with _send_lock:
+        _send_stats['sent'] += 1
+        recovered = _send_stats['consecutive_fail']
+        _send_stats['consecutive_fail'] = 0
+    if recovered:
+        logger.info(f"发包已恢复正常（此前连续失败 {recovered} 次）")
+    return True
+
+
+# 全局MAC地址计数器
+_global_mac_counter = 0
+_mac_lock = threading.Lock()
+
+# 已使用的设备名称集合
+_used_device_names = set()
+_name_lock = threading.Lock()
+
+# 全局DHCP嗅探管理器（按接口分键：每个网卡一个实例）
+# 原来是进程级单例：第一台设备用的接口被永久绑定，之后在其他网卡上创建的
+# 设备拿到的仍是旧接口的嗅探器，DHCP响应永远收不到（多网卡场景下设备永远拿不到IP）
+_dhcp_sniffer_managers = {}  # {interface: DHCPSnifferManager}
+_dhcp_sniffer_lock = threading.Lock()
+
+def get_dhcp_sniffer_manager(interface):
+    """
+    获取或创建指定接口的DHCP嗅探管理器（每个接口一个实例）
+
+    :param interface: 网络接口名称
+    :return: DHCPSnifferManager实例
+    """
+    with _dhcp_sniffer_lock:
+        manager = _dhcp_sniffer_managers.get(interface)
+        if manager is None:
+            manager = DHCPSnifferManager(interface)
+            manager.start()
+            _dhcp_sniffer_managers[interface] = manager
+            logger.info(f"DHCP嗅探管理器已启动: {interface}")
+        return manager
+
+def generate_unique_mac(base_mac="00:00:5E:00"):
+    """生成唯一的MAC地址，使用最后两个字节，最多支持65535个唯一MAC"""
+    global _global_mac_counter
+    with _mac_lock:
+        _global_mac_counter += 1
+        if _global_mac_counter > 65535:
+            logger.warning("MAC地址计数器已超过最大值65535，将产生重复MAC地址")
+        byte5 = (_global_mac_counter >> 8) & 0xFF
+        byte6 = _global_mac_counter & 0xFF
+        return f"{base_mac}:{byte5:02X}:{byte6:02X}"
+
+
+def is_device_name_available(name):
+    """检查设备名称是否可用"""
+    with _name_lock:
+        return name not in _used_device_names
+
+
+def register_device_name(name):
+    """注册设备名称"""
+    with _name_lock:
+        if name in _used_device_names:
+            return False
+        _used_device_names.add(name)
+        return True
+
+
+def unregister_device_name(name):
+    """注销设备名称"""
+    with _name_lock:
+        _used_device_names.discard(name)
+
+def list_device_names():
+    """列出所有已使用的设备名称"""
+    with _name_lock:
+        return list(_used_device_names)
+
+
+def safe_join(thread, timeout=2.0, name='线程'):
+    """
+    安全 join 线程。
+
+    背景：设备停止时会 join 工作线程，而线程对象是"先创建、后 start"，
+    存在"已创建但还没 start"的竞态窗口，此时 join 会抛
+    RuntimeError: cannot join thread before it is started
+    （现场日志里累计出现过 1159 次，且会导致嗅探器重启失败、设备失联）。
+
+    :param thread: threading.Thread 对象或 None
+    :param timeout: 等待秒数
+    :param name: 用于日志的线程名
+    """
+    if thread is None:
+        return
+    if thread.ident is None:
+        # 从未 start（或 start 失败）：此时 join 非法，直接跳过
+        return
+    try:
+        thread.join(timeout=timeout)
+    except RuntimeError as e:
+        logger.warning(f"等待{name}结束失败，已跳过: {e}")
+
+
+class DHCPSnifferManager:
+    """
+    全局DHCP嗅探管理器（单例模式）
+    
+    负责为所有DHCP客户端提供统一的嗅探服务，避免每个客户端独立创建嗅探线程。
+    核心优势：
+    - 单一嗅探线程，所有DHCP客户端共享
+    - 根据XID和MAC地址分发响应到对应的客户端
+    - 大幅降低CPU和内存占用，支持大规模部署（1024+设备）
+    """
+    
+    def __init__(self, interface):
+        """
+        初始化全局DHCP嗅探管理器
+        
+        :param interface: 网络接口名称
+        """
+        self.interface = interface
+        self.clients = {}  # {(xid, mac_bytes): {'client': client, 'timeout': timestamp}}
+        self.clients_lock = threading.RLock()
+        self.sniff_thread = None
+        self.is_running = False
+        self._initialized = False
+    
+    def register_client(self, xid, mac_bytes, client_instance, timeout_seconds=10):
+        """
+        注册客户端等待特定XID的响应
+        
+        :param xid: DHCP事务ID
+        :param mac_bytes: MAC地址（bytes格式）
+        :param client_instance: CDHCPClient实例
+        :param timeout_seconds: 超时时间（秒）
+        """
+        with self.clients_lock:
+            key = (xid, mac_bytes)
+            self.clients[key] = {
+                'client': client_instance,
+                'timeout': time.time() + timeout_seconds
+            }
+    
+    def unregister_client(self, xid, mac_bytes):
+        """
+        注销客户端
+        
+        :param xid: DHCP事务ID
+        :param mac_bytes: MAC地址（bytes格式）
+        """
+        with self.clients_lock:
+            key = (xid, mac_bytes)
+            if key in self.clients:
+                del self.clients[key]
+    
+    def _packet_callback(self, pkt):
+        """
+        数据包回调函数，捕获DHCP响应并分发给对应的客户端
+        
+        :param pkt: scapy数据包
+        """
+        if not self.is_running:
+            return
+
+        # 检查报文长度，超过1500字节则丢弃
+        if len(pkt) > 1500:
+            logger.warning(f"丢弃超长DHCP报文，长度: {len(pkt)} 字节（最大1500字节）")
+            return
+            
+        if not (DHCP in pkt and BOOTP in pkt):
+            return
+        
+        bootp = pkt[BOOTP]
+        xid = bootp.xid
+        mac_bytes = bootp.chaddr[:6]
+        
+        # 查找对应的客户端
+        with self.clients_lock:
+            key = (xid, mac_bytes)
+            if key not in self.clients:
+                return
+            
+            client_info = self.clients[key]
+            
+            # 检查超时
+            if time.time() > client_info['timeout']:
+                del self.clients[key]
+                return
+            
+            # 解析消息类型
+            dhcp_type = None
+            for opt in pkt[DHCP].options:
+                if isinstance(opt, tuple) and opt[0] == 'message-type':
+                    dhcp_type = opt[1]
+                    break
+            
+            # 只处理OFFER（2）和ACK（5）
+            if dhcp_type in [2, 5]:
+                # 调用客户端的回调函数（线程安全）
+                try:
+                    client_info['client']._on_dhcp_response(pkt)
+                except Exception as e:
+                    logger.error(f"DHCP响应回调异常: {e}")
+                
+                # 注销客户端
+                del self.clients[key]
+    
+    def _cleanup_timeout_clients(self):
+        """清理超时的客户端"""
+        with self.clients_lock:
+            current_time = time.time()
+            expired_keys = [
+                key for key, info in self.clients.items()
+                if current_time > info['timeout']
+            ]
+            for key in expired_keys:
+                del self.clients[key]
+    
+    def _sniff_loop(self):
+        """嗅探循环"""
+        try:
+            while self.is_running:
+                try:
+                    # 每次嗅探30秒，然后清理超时客户端
+                    sniff(
+                        prn=self._packet_callback,
+                        filter="udp port 67 or port 68",
+                        iface=self.interface,
+                        timeout=30,
+                        store=0
+                    )
+                except Exception as e:
+                    if self.is_running:
+                        logger.error(f"DHCP嗅探异常: {e}")
+                        time.sleep(1)
+                
+                # 清理超时客户端
+                self._cleanup_timeout_clients()
+        except Exception as e:
+            logger.error(f"DHCP嗅探循环异常: {e}")
+    
+    def start(self):
+        """启动全局嗅探线程"""
+        if self.is_running:
+            return
+            
+        self.is_running = True
+        self._initialized = True
+        self.sniff_thread = threading.Thread(target=self._sniff_loop, daemon=True)
+        self.sniff_thread.start()
+    
+    def stop(self):
+        """停止嗅探"""
+        self.is_running = False
+        safe_join(self.sniff_thread, timeout=5, name='DHCP嗅探')
+        
+        # 清理所有客户端
+        with self.clients_lock:
+            self.clients.clear()
+
+
+# ---------------------------------------------------------------- 租约缓存
+# 2026-09-20 新增（session28 定位"设备未就绪窗口 ~15s"时加的）：把 MAC -> 上次租约 记到
+# **日志同目录**的 cm941sim_leases.json，供下次启动做 INIT-REBOOT（RFC 2131 §4.3.2）快速续用。
+# 为什么必须持久化：模拟器重启是**新进程**，而设备存档（cm941sim_cm941sim_devices.json）
+# 里没有 IP 字段（只有 mac/name/内存/映射），所以只能自己记一份。
+# 读写都不允许影响取址主流程：任何异常一律吞掉（读失败=没缓存，写失败=下次还是走 DORA）。
+LEASE_CACHE_FILENAME = 'cm941sim_leases.json'
+_lease_cache_lock = threading.Lock()
+
+
+def lease_cache_path():
+    """租约缓存路径（跟随运行期日志目录：打包版=exe 同目录，源码版=src/）"""
+    try:
+        base = getattr(logger, 'log_dir', None) or os.getcwd()
+    except Exception:                                    # noqa: BLE001
+        base = os.getcwd()
+    return os.path.join(base, LEASE_CACHE_FILENAME)
+
+
+def load_lease_cache():
+    """读 MAC -> IP（文件缺失/损坏一律返回空表，绝不影响取址主流程）"""
+    try:
+        with open(lease_cache_path(), encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {str(k).upper(): str(v) for k, v in data.items()}
+    except Exception:                                    # noqa: BLE001
+        pass
+    return {}
+
+
+def remember_lease(mac, ip, forget=False):
+    """
+    记/删一条 MAC -> IP（原子写：临时文件 + os.replace，避免半截文件）。
+
+    只在"成功拿到租约"与"正常释放"时调用，都在 DHCP 线程里，频率极低。
+    """
+    if not mac:
+        return
+    try:
+        with _lease_cache_lock:
+            cache = load_lease_cache()
+            key = str(mac).upper()
+            if forget:
+                if key not in cache:
+                    return
+                cache.pop(key, None)
+            else:
+                if not ip or cache.get(key) == ip:
+                    return
+                cache[key] = str(ip)
+            path = lease_cache_path()
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(cache, f, indent=0, sort_keys=True)
+            os.replace(tmp, path)
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+class CDHCPClient:
+    """DHCP客户端，负责通过scapy发送DHCP请求并获取IP"""
+
+    # ===== 续约/重试策略（避免 DHCP 服务器不可达时刷屏与满速广播）=====
+    RENEW_IDLE_POLL_S = 10.0            # 空闲/退避期间的轮询上限（秒），与旧行为一致，保证停止响应快
+    RENEW_RETRY_MIN_S = 5.0             # 续约失败后的最小重试间隔
+    RENEW_RETRY_MAX_S = 3600.0          # 续约失败后的最大重试间隔（上限1小时）
+    RENEW_RETRY_FACTOR = 2.0            # 指数退避倍数
+    RENEW_SUMMARY_INTERVAL_S = 300.0    # 持续失败时的汇总日志间隔（秒）
+    REQUEST_RETRY_MIN_S = 1.0           # 无 IP 时重新取址的**首轮**间隔（2026-09-20: 10s→1s）
+    REQUEST_RETRY_MAX_S = 300.0         # 无 IP 时重新取址的最大间隔（封顶）
+    REQUEST_RETRY_JITTER = 0.2          # 首轮重试的 ±20% 抖动（防上百台锁步广播）
+    # 2026-09-20 新增（session28：15:40:36 首次 DHCP 失败 → 15:40:51 就绪 = 5s 等待 + 10s 退避）
+    DISCOVER_FIRST_TIMEOUT_S = 1.5      # 本进程**首次**取址的 DISCOVER 等待（原固定 5s）
+    INIT_REBOOT_TIMEOUT_S = 1.5         # INIT-REBOOT 等 ACK 的时间（服务器在的话 <100ms）
+
+    def __init__(self, interface, mac_address=None, lease_time=86400, device_name=None,
+                 renew_mode='protocol', on_ip_ready=None):
+        """
+        初始化DHCP客户端
+        :param interface: 网络接口名称（如 '以太网'、'Ethernet' 等）
+        :param mac_address: 指定MAC地址，如未指定则自动生成
+        :param lease_time: 租约时间（秒），默认86400秒（24小时）
+        :param device_name: 设备名称（ASCII码，最长16字节），用于DHCP option 61
+        :param renew_mode: 续约模式，'protocol'=严格DHCP协议（T1/T2），'config'=使用GUI配置时间
+        :param on_ip_ready: 拿到租约时的回调（无参）。CDHCPModbusServer 用它把
+                            _monitor_dhcp 从"每 5s 轮询"变成"事件驱动立刻起服务"。
+        """
+        self.interface = interface
+        self.mac_address = mac_address if mac_address else generate_unique_mac()
+        self.lease_time = lease_time
+        self.device_name = device_name
+        self.renew_mode = renew_mode  # 'protocol' or 'config'
+        
+        # RFC 2131 定义的T1/T2时间（仅protocol模式使用）
+        self.t1_time = None  # 续约时间（Option 58）
+        self.t2_time = None  # 重新绑定时间（Option 59）
+        
+        # 验证设备名称（这里只做检查；register_device_name 移到构造函数末尾，
+        # 否则中途异常——如非法MAC、嗅探器启动失败——会把名字永久留在已用集合里，
+        # 同名设备再也创建不出来）
+        if self.device_name:
+            if not self.device_name.isascii():
+                raise ValueError("设备名称必须为ASCII字符")
+            if len(self.device_name) > 16:
+                raise ValueError("设备名称最长16字节")
+            if not is_device_name_available(self.device_name):
+                raise ValueError(f"设备名称 '{self.device_name}' 已被使用")
+            
+        # 拿到租约时通知外部（见 on_ip_ready 说明）
+        self._on_ip_ready = on_ip_ready
+        # INIT-REBOOT 每个进程只试一次：缓存过期时不必每次取址都白等 1.5s
+        self._init_reboot_tried = False
+        # 本进程是否成功拿到过 IP（决定"首次取址"用短等待还是标准 5s）
+        self._ever_had_ip = False
+
+        self.assigned_ip = None
+        self.server_ip = None
+        self.subnet_mask = None
+        self.router = None
+        self.dns_servers = None
+        self.lease_start_time = None
+        self.transaction_id = 0
+        self.is_running = False
+        self.client_thread = None
+        self.renew_thread = None
+        self.mac_bytes = bytes.fromhex(self.mac_address.replace(':', ''))
+        
+        # 获取全局DHCP嗅探管理器
+        self.sniffer_manager = get_dhcp_sniffer_manager(interface)
+        
+        # 响应等待机制（线程安全）
+        # response_event/response_packet 是"单槽"的：靠 _txn_lock 保证任意时刻只有
+        # 一个 DHCP 事务在途（DORA/RENEW 串行），单槽因此是安全的，不会互相覆盖。
+        # _txn_lock 不构成死等：锁内最坏等 timeout 秒自然释放；stop() 不抢这把锁，
+        # 停止路径只靠 _stop_event 打断线程睡眠。
+        self.response_event = threading.Event()
+        self.response_packet = None
+        self._txn_lock = threading.Lock()   # DHCP事务串行化锁（见 _send_and_receive）
+
+        # 停止信号：让请求/续约线程的睡眠可被立刻打断。
+        # 原来两个循环用 time.sleep() 睡到自然醒（最长 RENEW_IDLE_POLL_S=10s），
+        # stop() 里各 safe_join(timeout=2) 必然超时 → 每台设备固定耗 ~4s，
+        # 100 台停一轮要 5 分钟、1024 台要一个多小时（真机实测 324.7s / 100 台）。
+        self._stop_event = threading.Event()
+
+        # DISCOVER 重传复用的事务ID（见 _create_dhcp_discover / request_ip）
+        self._discover_xid = None
+
+        # 所有可能抛异常的初始化都完成后才注册设备名（见上面"验证设备名称"处说明）
+        if self.device_name:
+            register_device_name(self.device_name)
+
+    def _sleep(self, seconds):
+        """
+        可中断睡眠：返回 True 表示收到停止信号（调用方应立即退出循环）。
+
+        与嗅探器那轮用 `_sniff_stop` + `sniff(timeout=1)` 的思路一致 ——
+        把"睡到自然醒"换成"等一个事件，最长睡这么久"。
+        """
+        return self._stop_event.wait(max(0.0, seconds))
+
+    def _on_dhcp_response(self, pkt):
+        """
+        收到DHCP响应的回调函数
+        
+        :param pkt: scapy DHCP响应包
+        """
+        self.response_packet = pkt
+        self.response_event.set()
+    def _get_next_transaction_id(self):
+        """获取下一个事务ID（在 _txn_lock 内自增，避免并发事务拿到相同XID）"""
+        with self._txn_lock:
+            self.transaction_id += 1
+            return self.transaction_id
+        
+    def _create_dhcp_discover(self, xid=None):
+        """
+        创建DHCP发现报文
+
+        :param xid: 指定事务ID；重传应复用同一个 xid（RFC 2131 §4.1）。
+                    每次重试都换新 xid 会造成"晚到的 OFFER 对不上注册、被丢弃"，
+                    在几百上千台同时取址时表现为个别设备**永远拿不到租约**
+                    （真机实测 1024 台时固定有 1 台卡死，见 _request_loop 说明）。
+        """
+        if xid is None:
+            xid = self._get_next_transaction_id()
+        
+        # 构建DHCP选项（使用scapy正确的选项名称）
+        # 请求Option 51(租约时间), 58(T1续约时间), 59(T2重新绑定时间)
+        dhcp_options = [
+            ("message-type", "discover"),
+            ("param_req_list", [1, 3, 6, 15, 28, 51, 58, 59]),
+        ]
+        
+        # 添加option 60: Vendor Class Identifier
+        vendor_class = "NIICADevice"
+        dhcp_options.append(("vendor_class_id", vendor_class))
+        
+        # 添加option 61: Client Identifier (类型0 + 设备名称)
+        if self.device_name:
+            # 格式：长度 + 类型(0) + 名称ASCII码
+            client_id = bytes([0]) + self.device_name.encode('ascii')
+            dhcp_options.append(("client_id", client_id))
+        
+        dhcp_options.append("end")
+        
+        discover = (Ether(src=self.mac_address, dst="ff:ff:ff:ff:ff:ff") /
+                   IP(src="0.0.0.0", dst="255.255.255.255") /
+                   UDP(sport=68, dport=67) /
+                   BOOTP(op=1, htype=1, hlen=6, hops=0, xid=xid, secs=0, flags=0,
+                         ciaddr="0.0.0.0", yiaddr="0.0.0.0", siaddr="0.0.0.0", giaddr="0.0.0.0",
+                         chaddr=self.mac_bytes + b'\x00'*10) /
+                   DHCP(options=dhcp_options))
+        return discover
+        
+    def _create_dhcp_request(self, server_ip, requested_ip, xid=None, init_reboot=False):
+        """
+        创建DHCP请求报文。
+
+        :param init_reboot: True = INIT-REBOOT（RFC 2131 §4.3.2）：请求"上次用过的地址"，
+                            **不带 server_id**（协议规定这个阶段客户端还不知道/不指定服务器），
+                            ciaddr 仍为 0.0.0.0。服务器认得这台设备就回 ACK，否则 NAK。
+        """
+        # 如果没有指定XID，则使用下一个事务ID
+        if xid is None:
+            xid = self._get_next_transaction_id()
+
+        # 构建DHCP选项（使用scapy正确的选项名称）
+        dhcp_options = [
+            ("message-type", "request"),
+            ("requested_addr", requested_ip),
+        ]
+        if not init_reboot:
+            dhcp_options.append(("server_id", server_ip))
+        dhcp_options.append(("param_req_list", [1, 3, 6, 15, 28]))
+
+        # 添加option 60: Vendor Class Identifier
+        vendor_class = "NIICADevice"
+        dhcp_options.append(("vendor_class_id", vendor_class))
+
+        # 添加option 61: Client Identifier (类型0 + 设备名称)
+        if self.device_name:
+            # 格式：长度 + 类型(0) + 名称ASCII码
+            client_id = bytes([0]) + self.device_name.encode('ascii')
+            dhcp_options.append(("client_id", client_id))
+
+        dhcp_options.append("end")
+
+        # 使用广播地址发送REQUEST
+        request = (Ether(src=self.mac_address, dst="ff:ff:ff:ff:ff:ff") /
+                  IP(src="0.0.0.0", dst="255.255.255.255") /
+                  UDP(sport=68, dport=67) /
+                  BOOTP(op=1, htype=1, hlen=6, hops=0, xid=xid, secs=0, flags=0,
+                        ciaddr="0.0.0.0", yiaddr="0.0.0.0", siaddr="0.0.0.0", giaddr="0.0.0.0",
+                        chaddr=self.mac_bytes + b'\x00'*10) /
+                  DHCP(options=dhcp_options))
+        return request
+        
+    def _create_dhcp_renew(self, current_ip):
+        """创建DHCP续约报文（单播到原DHCP服务器，RFC 2131 T1阶段）"""
+        xid = self._get_next_transaction_id()
+        
+        # 构建DHCP选项
+        dhcp_options = [
+            ("message-type", "request"),
+            ("lease-time", self.lease_time),
+        ]
+        
+        # 添加option 60: Vendor Class Identifier
+        vendor_class = "NIICADevice"
+        dhcp_options.append(("vendor_class_id", vendor_class))
+        
+        # 添加option 61: Client Identifier (类型0 + 设备名称)
+        if self.device_name:
+            # 格式：长度 + 类型(0) + 名称ASCII码
+            client_id = bytes([0]) + self.device_name.encode('ascii')
+            dhcp_options.append(("client_id", client_id))
+        
+        dhcp_options.append("end")
+        
+        renew = (Ether(src=self.mac_address, dst=self._normalize_mac_or_broadcast(self.router)) /
+                IP(src=current_ip, dst=self.server_ip) /
+                UDP(sport=68, dport=67) /
+                BOOTP(op=1, htype=1, hlen=6, hops=0, xid=xid, secs=0, flags=0,
+                      ciaddr=current_ip, yiaddr="0.0.0.0", siaddr="0.0.0.0", giaddr="0.0.0.0",
+                      chaddr=self.mac_bytes + b'\x00'*10) /
+                DHCP(options=dhcp_options))
+        return renew
+        
+    def _create_dhcp_rebind(self, current_ip):
+        """创建DHCP重新绑定报文（广播，RFC 2131 T2阶段）"""
+        xid = self._get_next_transaction_id()
+        
+        # 构建DHCP选项（广播，不携带server_id）
+        dhcp_options = [
+            ("message-type", "request"),
+            ("lease-time", self.lease_time),
+        ]
+        
+        # 添加option 60: Vendor Class Identifier
+        vendor_class = "NIICADevice"
+        dhcp_options.append(("vendor_class_id", vendor_class))
+        
+        # 添加option 61: Client Identifier (类型0 + 设备名称)
+        if self.device_name:
+            client_id = bytes([0]) + self.device_name.encode('ascii')
+            dhcp_options.append(("client_id", client_id))
+        
+        dhcp_options.append("end")
+        
+        rebind = (Ether(src=self.mac_address, dst="ff:ff:ff:ff:ff:ff") /
+                 IP(src=current_ip, dst="255.255.255.255") /
+                 UDP(sport=68, dport=67) /
+                 BOOTP(op=1, htype=1, hlen=6, hops=0, xid=xid, secs=0, flags=0,
+                       ciaddr=current_ip, yiaddr="0.0.0.0", siaddr="0.0.0.0", giaddr="0.0.0.0",
+                       chaddr=self.mac_bytes + b'\x00'*10) /
+                 DHCP(options=dhcp_options))
+        return rebind
+        
+    def _parse_dhcp_response(self, packet):
+        """解析DHCP响应包"""
+        if DHCP in packet:
+            dhcp = packet[DHCP]
+            # 手动解析选项列表，处理可能的3元组格式
+            options = {}
+            
+            for opt in dhcp.options:
+                if isinstance(opt, tuple) and len(opt) >= 2:
+                    # 元组格式：键值对或3元组（键, 值, 长度）
+                    options[opt[0]] = opt[1]
+                elif isinstance(opt, str):
+                    # 特殊情况：只有键（如'end'）
+                    continue
+            
+            msg_type = options.get('message-type', None)
+            
+            # scapy使用下划线命名（server_id），需要兼容两种格式
+            server_lease_time = options.get('lease_time', None)
+            server_t1 = options.get('renewal_time', None)   # Option 58
+            server_t2 = options.get('rebinding_time', None) # Option 59
+            
+            result = {
+                'message_type': msg_type,
+                'yiaddr': packet[BOOTP].yiaddr,
+                'server_ip': options.get('server_id', None) or options.get('server-id', None),
+                'subnet_mask': options.get('subnet_mask', None),
+                'router': options.get('router', None),
+                'dns': options.get('name_server', None),
+                'lease_time': server_lease_time if server_lease_time is not None else self.lease_time,
+                't1_time': server_t1,   # T1续约时间（可能为None）
+                't2_time': server_t2,   # T2重新绑定时间（可能为None）
+            }
+            return result
+        return None
+
+    def _send_and_receive(self, packet, timeout=5):
+        """
+        发送包并等待响应（优化版：使用全局嗅探管理器）
+
+        整个事务（清事件→注册→发送→等响应→注销）在 _txn_lock 内串行执行：
+        response_event/response_packet 是单槽的，DORA 与 RENEW 并发会互相覆盖响应，
+        串行化后单槽就是安全的。锁内最坏等 timeout 秒自然释放，不会死等。
+
+        :param packet: 要发送的DHCP包
+        :param timeout: 超时时间（秒）
+        :return: DHCP响应字典，失败返回None
+        """
+        with self._txn_lock:
+            # 获取发送包的XID用于匹配响应
+            send_xid = packet[BOOTP].xid if BOOTP in packet else None
+
+            # 清空响应事件和数据包
+            self.response_event.clear()
+            self.response_packet = None
+
+            # 注册到全局嗅探管理器
+            self.sniffer_manager.register_client(
+                send_xid,
+                self.mac_bytes,
+                self,
+                timeout_seconds=timeout
+            )
+
+            # 发送DHCP包
+            try:
+                safe_sendp(packet, iface=self.interface, verbose=False)
+            except Exception as e:
+                # 发送失败，注销客户端
+                self.sniffer_manager.unregister_client(send_xid, self.mac_bytes)
+                logger.error(f"发送DHCP包失败: {e}")
+                return None
+
+            # 等待响应（使用Event.wait，线程安全）
+            success = self.response_event.wait(timeout=timeout)
+
+            # 无论成功或失败，都注销客户端
+            try:
+                self.sniffer_manager.unregister_client(send_xid, self.mac_bytes)
+            except Exception:
+                pass
+
+            # 处理响应
+            if success and self.response_packet:
+                return self._parse_dhcp_response(self.response_packet)
+            return None
+        
+    def request_ip(self, discover_timeout=None):
+        """
+        请求IP地址（先试 INIT-REBOOT 快速续用，再走完整 DHCP 流程）。
+
+        :param discover_timeout: DISCOVER 的等待秒数；None = 5s（原行为）。
+                                 首次取址时传 DISCOVER_FIRST_TIMEOUT_S（1.5s）：
+                                 网关还没起来时不要死等 5s（见 _request_loop 注释）。
+        """
+        # Step 0（2026-09-20 新增）：INIT-REBOOT 快速起步 —— 命中就一个往返搞定
+        if not self._init_reboot_tried:
+            self._init_reboot_tried = True
+            if self._try_init_reboot():
+                return True
+
+        # Step 1: 发送DHCP DISCOVER
+        # 重传复用同一个 xid：服务器应答晚到（上千台一起取址时很常见）时，
+        # 仍能与嗅探器里的注册匹配上，不会被当成"无关的 OFFER"丢掉。
+        if self._discover_xid is None:
+            self._discover_xid = self._get_next_transaction_id()
+        discover = self._create_dhcp_discover(xid=self._discover_xid)
+        discover_xid = discover[BOOTP].xid
+
+        offer = self._send_and_receive(discover, timeout=discover_timeout or 5)
+
+        if not offer:
+            return False
+
+        if offer.get('message_type') != 2:
+            return False
+
+        # Step 2: 发送DHCP REQUEST（使用相同的XID）
+        request = self._create_dhcp_request(offer['server_ip'], offer['yiaddr'], xid=discover_xid)
+
+        ack = self._send_and_receive(request, timeout=5)
+
+        if not ack:
+            return False
+
+        if ack.get('message_type') != 5:
+            return False
+
+        # Step 3: 确认并保存配置
+        self._apply_lease(ack)
+        return True
+
+    def _apply_lease(self, ack):
+        """
+        把 ACK 里的租约落到本对象（INIT-REBOOT 与完整 DORA 两条路径**共用**）。
+
+        2026-09-20 抽出来：否则 INIT-REBOOT 那条路要再抄一遍"保存配置"，
+        日后改一处漏一处（server_ip 在 INIT-REBOOT 的 ACK 里也可能缺，所以用 or 兜底）。
+        """
+        self.assigned_ip = ack['yiaddr']
+        self._discover_xid = None          # 拿到租约，下次（重新）取址用新 xid
+        self.server_ip = ack.get('server_ip') or self.server_ip
+        self.subnet_mask = ack.get('subnet_mask', None)
+        self.router = ack.get('router', None)
+        self.dns_servers = ack.get('dns', None)
+        self.lease_start_time = time.time()
+        self._ever_had_ip = True
+
+        # 根据续约模式处理租约时间
+        if self.renew_mode == 'protocol':
+            # 严格DHCP协议模式：使用服务器返回的时间
+            self.lease_time = ack.get('lease_time', self.lease_time)
+            # 保存T1/T2时间（如果服务器提供了Option 58/59）
+            self.t1_time = ack.get('t1_time', None)
+            self.t2_time = ack.get('t2_time', None)
+            # 如果服务器未提供T1/T2，按RFC 2131默认值计算
+            if self.t1_time is None:
+                self.t1_time = self.lease_time / 2
+            if self.t2_time is None:
+                self.t2_time = self.lease_time * 7 / 8
+            logger.info(f"DHCP获取IP成功: {self.assigned_ip}, 租约={self.lease_time}s, T1={self.t1_time}s, T2={self.t2_time}s (协议模式)")
+        else:
+            # GUI配置模式：保留GUI的lease_time，不从服务器覆盖
+            # 但仍更新IP等网络信息
+            server_lease = ack.get('lease_time', None)
+            if server_lease is not None:
+                self.lease_time = server_lease
+            logger.info(f"DHCP获取IP成功: {self.assigned_ip}, 租约={self.lease_time}s (配置模式)")
+
+        # 记到本机租约缓存：下次启动用它做 INIT-REBOOT（见 load_lease_cache）
+        remember_lease(self.mac_address, self.assigned_ip)
+        # 通知 CDHCPModbusServer 立刻起 Modbus 服务器（取代它自己的 5s 轮询）
+        if self._on_ip_ready is not None:
+            try:
+                self._on_ip_ready()
+            except Exception:                            # noqa: BLE001
+                pass
+
+    def _try_init_reboot(self):
+        """
+        INIT-REBOOT 快速起步（RFC 2131 §4.3.2，2026-09-20 新增）。
+
+        上次拿过租约的设备，重启后**先**广播一个 REQUEST（requested_addr = 上次地址、
+        **不带** server_id），而不是从 DISCOVER 开始。服务器认得这台设备就回 ACK，
+        一个往返（本机 <10ms）就把地址续上，省掉整个 DORA 与随之而来的监控轮询。
+
+        - 没有缓存（第一次跑）⇒ 直接返回 False，**完全走原路径，零回归**；
+        - NAK / 超时 / 回的地址不是我们要的 ⇒ 打一行 info 后退回完整 DISCOVER；
+        - 网关的 DHCP 实现若不支持 INIT-REBOOT（不回 ACK）⇒ 同样退回，只是多花
+          INIT_REBOOT_TIMEOUT_S（1.5s），且**每进程只试一次**。
+        """
+        last_ip = load_lease_cache().get(str(self.mac_address).upper())
+        if not last_ip:
+            return False
+        try:
+            request = self._create_dhcp_request(None, last_ip, init_reboot=True)
+        except Exception as e:                           # noqa: BLE001
+            logger.error(f"INIT-REBOOT 组包失败（退回完整 DISCOVER）: {e}")
+            return False
+        ack = self._send_and_receive(request, timeout=self.INIT_REBOOT_TIMEOUT_S)
+        who = self.device_name or self.mac_address
+        if not ack or ack.get('message_type') != 5 or ack.get('yiaddr') != last_ip:
+            logger.info(f"INIT-REBOOT 未命中（上次租约 {last_ip}），退回完整 DISCOVER: {who}")
+            return False
+        self._apply_lease(ack)
+        logger.info(f"INIT-REBOOT 命中: 直接续用上次租约 {last_ip}（跳过 DISCOVER）: {who}")
+        return True
+        
+    def renew_lease(self):
+        """续约IP地址（T1阶段：单播到原DHCP服务器）"""
+        if not self.assigned_ip:
+            return False
+
+        # 发送RENEW请求
+        renew = self._create_dhcp_renew(self.assigned_ip)
+        ack = self._send_and_receive(renew, timeout=5)
+
+        if ack and ack['message_type'] == 5:
+            self.lease_start_time = time.time()
+            if self.renew_mode == 'protocol':
+                self.lease_time = ack.get('lease_time', self.lease_time)
+                self.t1_time = ack.get('t1_time', None)
+                self.t2_time = ack.get('t2_time', None)
+                if self.t1_time is None:
+                    self.t1_time = self.lease_time / 2
+                if self.t2_time is None:
+                    self.t2_time = self.lease_time * 7 / 8
+            else:
+                server_lease = ack.get('lease_time', None)
+                if server_lease is not None:
+                    self.lease_time = server_lease
+            return True
+        else:
+            return False
+            
+    def rebind_lease(self):
+        """重新绑定IP地址（T2阶段：广播，请求任何DHCP服务器）"""
+        if not self.assigned_ip:
+            return False
+
+        # 发送REBIND请求（广播）
+        rebind = self._create_dhcp_rebind(self.assigned_ip)
+        ack = self._send_and_receive(rebind, timeout=5)
+
+        if ack and ack['message_type'] == 5:
+            self.lease_start_time = time.time()
+            # 可能获得新的服务器IP
+            self.server_ip = ack.get('server_ip', self.server_ip)
+            if self.renew_mode == 'protocol':
+                self.lease_time = ack.get('lease_time', self.lease_time)
+                self.t1_time = ack.get('t1_time', None)
+                self.t2_time = ack.get('t2_time', None)
+                if self.t1_time is None:
+                    self.t1_time = self.lease_time / 2
+                if self.t2_time is None:
+                    self.t2_time = self.lease_time * 7 / 8
+            else:
+                server_lease = ack.get('lease_time', None)
+                if server_lease is not None:
+                    self.lease_time = server_lease
+            return True
+        else:
+            return False
+            
+    # ------------------------------------------------------------------ 续约
+    def _renew_retry_interval(self, fail_count, remaining_s):
+        """
+        计算下次续约/重试间隔。
+
+        取"指数退避"与"距下一节点(剩余时间的1/8)"的较大者，再限制在
+        [RENEW_RETRY_MIN_S, RENEW_RETRY_MAX_S] 区间：
+        - 租约很长时（如 72h，T1→T2 相隔 27h），间隔被上限收敛到 1 小时，
+          而不是每十几秒发一次请求并打两条日志——这正是日志涨到 593MB /
+          T1 触发 168 万行的根因；
+        - 租约很短时（如 60s），退化为最小 5 秒重试，仍能及时续上。
+        """
+        backoff = self.RENEW_RETRY_MIN_S * (self.RENEW_RETRY_FACTOR ** max(0, fail_count - 1))
+        by_remaining = max(0.0, remaining_s) / 8.0
+        return max(self.RENEW_RETRY_MIN_S,
+                   min(self.RENEW_RETRY_MAX_S, max(backoff, by_remaining)))
+
+    @staticmethod
+    def _reset_renew_state(st):
+        """复位续约状态（成功后下次续约重新按"首次触发/首次失败"记日志）"""
+        st['reported'] = False
+        st['fail'] = 0
+        st['next_try'] = 0.0
+        st['last_summary'] = 0.0
+
+    def _ensure_lease_timers(self):
+        """兜底：T1/T2 缺失时按 RFC 2131 默认值（50% / 87.5%）补齐，避免与 None 比较抛异常"""
+        if not self.lease_time or self.lease_time <= 0:
+            self.lease_time = 86400
+        if self.t1_time is None:
+            self.t1_time = self.lease_time / 2
+        if self.t2_time is None:
+            self.t2_time = self.lease_time * 7 / 8
+
+    def _renew_step(self, elapsed, st, stage, use_rebind, deadline):
+        """
+        续约/重新绑定阶段的一次决策，返回本次应睡眠的秒数。
+
+        :param elapsed: 距本次租约开始已过秒数
+        :param st: 续约状态字典（reported/fail/next_try/last_summary）
+        :param stage: 日志中的阶段名（如 'T1续约'）
+        :param use_rebind: True=广播重新绑定，False=单播续约
+        :param deadline: 该阶段的下一个时间节点（T1 阶段=T2，T2 阶段=租约到期）
+        """
+        now = time.time()
+
+        # 退避等待中：只睡到下次重试点，不发包也不记日志
+        if st['next_try'] and now < st['next_try']:
+            return min(st['next_try'] - now, self.RENEW_IDLE_POLL_S)
+
+        if not st['reported']:
+            logger.info(f"DHCP {stage}触发 (已过{elapsed:.0f}s)")
+            st['reported'] = True
+
+        ok = self.rebind_lease() if use_rebind else self.renew_lease()
+        if ok:
+            logger.info(f"DHCP {stage}成功: IP={self.assigned_ip}, 新租约={self.lease_time:.0f}s")
+            self._reset_renew_state(st)
+            return self.RENEW_IDLE_POLL_S
+
+        # 失败：指数退避 + 告警聚合（仅首次失败与每 RENEW_SUMMARY_INTERVAL_S 汇总一次）
+        st['fail'] += 1
+        remaining = max(0.0, deadline - elapsed)
+        interval = self._renew_retry_interval(st['fail'], remaining)
+        st['next_try'] = now + interval
+        if st['fail'] == 1:
+            logger.warning(f"DHCP {stage}失败，转入退避重试"
+                           f"（首次{interval:.0f}s，上限{self.RENEW_RETRY_MAX_S:.0f}s）")
+            st['last_summary'] = now
+        elif now - st['last_summary'] >= self.RENEW_SUMMARY_INTERVAL_S:
+            logger.warning(f"DHCP {stage}持续失败: 已重试{st['fail']}次, "
+                           f"距下一节点还有{remaining:.0f}s, 下次{interval:.0f}s后")
+            st['last_summary'] = now
+
+        # T2 阶段一直失败到租约过期：清空 IP，后续由 _request_loop 重新走 DORA
+        if use_rebind and elapsed >= self.lease_time:
+            logger.warning("DHCP租约已过期，重新获取IP")
+            self.assigned_ip = None
+            self._reset_renew_state(st)
+
+        return min(interval, self.RENEW_IDLE_POLL_S)
+
+    def _renew_loop(self):
+        """
+        续约循环线程（支持两种模式），随客户端启动一次、常驻到停止。
+
+        优化点（对照《优化建议.md》P0-2）：
+        1. 未到续约点时不发包，只按事件时间轮询；
+        2. 续约/重新绑定失败后指数退避（5s→10s→…→1小时上限），
+           不再每十几秒重发一次请求并写两条日志；
+        3. 日志只在"首次触发 / 首次失败 / 每5分钟汇总 / 成功恢复"时输出。
+        """
+        st = {'reported': False, 'fail': 0, 'next_try': 0.0, 'last_summary': 0.0}
+        while self.is_running:
+            try:
+                if not self.assigned_ip:
+                    # 还没拿到 IP：由 _request_loop 负责，这里只等
+                    if self._sleep(self.RENEW_IDLE_POLL_S):
+                        break
+                    continue
+
+                self._ensure_lease_timers()
+                elapsed = time.time() - self.lease_start_time
+
+                if self.renew_mode == 'protocol':
+                    # ===== 严格DHCP协议模式（RFC 2131）：T1续约 → T2重新绑定 → 过期重来 =====
+                    if elapsed < self.t1_time:
+                        self._reset_renew_state(st)
+                        sleep_time = min(self.RENEW_IDLE_POLL_S, max(0.5, self.t1_time - elapsed))
+                    elif elapsed < self.t2_time:
+                        sleep_time = self._renew_step(elapsed, st, 'T1续约', False, self.t2_time)
+                    else:
+                        sleep_time = self._renew_step(elapsed, st, 'T2重新绑定', True, self.lease_time)
+                else:
+                    # ===== GUI配置模式：租约过半触发续约，失败同样退避 =====
+                    half = self.lease_time / 2
+                    if elapsed < half:
+                        self._reset_renew_state(st)
+                        sleep_time = min(self.RENEW_IDLE_POLL_S, max(0.5, half - elapsed))
+                    elif elapsed >= self.lease_time:
+                        logger.warning("DHCP租约已过期，重新获取IP")
+                        self.assigned_ip = None
+                        self._reset_renew_state(st)
+                        sleep_time = self.RENEW_IDLE_POLL_S
+                    else:
+                        sleep_time = self._renew_step(elapsed, st, '续约(配置模式)', False, self.lease_time)
+            except Exception as e:
+                logger.error(f"DHCP续约循环异常: {e}")
+                sleep_time = self.RENEW_IDLE_POLL_S
+
+            if self._sleep(max(0.5, sleep_time)):
+                break
+
+    def _request_retry_interval(self, fail):
+        """
+        无 IP 时重新取址的退避间隔：**首轮快、随后指数**（1→2→4→8→…→300s 封顶）。
+
+        2026-09-20 改（session28 定位"设备未就绪窗口 ~15s"的根因之一）：
+        - 原来首轮就是 10s（10→20→40→…），叠加 DISCOVER 的 5s 等待 ⇒ 网关刚起来时
+          设备最坏要等 **15s** 才开始取址。session28 实测：15:40:36 首次失败 →
+          15:40:51 就绪，正好是 5s 等待 + 10s 退避，与观测逐项吻合。现在首轮 1s。
+        - 但**不能**只把间隔压小：上百/上千台同时失败时锁步重试会形成广播风暴
+          （这正是当年把"固定 10s"改成指数退避的原因）⇒ 加 ±REQUEST_RETRY_JITTER
+          抖动，并把结果**封顶在 REQUEST_RETRY_MAX_S**：长期行为与原来一致。
+        与 _renew_retry_interval 一样单独成方法，便于离线断言。
+        """
+        fail = max(1, int(fail))
+        base = min(self.REQUEST_RETRY_MAX_S, self.REQUEST_RETRY_MIN_S * (2 ** (fail - 1)))
+        jitter = 1.0 + random.uniform(-self.REQUEST_RETRY_JITTER, self.REQUEST_RETRY_JITTER)
+        return max(0.1, min(self.REQUEST_RETRY_MAX_S, round(base * jitter, 3)))
+
+    def _request_loop(self):
+        """
+        请求循环：无 IP 时按指数退避重试（10s→20s→…→300s 上限）。
+
+        优化点（对照《优化建议.md》P0-3）：
+        - 原来无 DHCP 服务器时固定每 10s 广播一次 DISCOVER，上千台设备即上百包/秒；
+          现在退避重试，且只在"首次失败 / 每 10 次失败"记日志；
+        - 续约线程不再由本循环反复创建，消除"线程已创建但未 start 就被 stop() join"
+          的竞态（现场日志累计 1159 次 cannot join thread before it is started）。
+        """
+        fail = 0
+        next_try = 0.0
+        while self.is_running:
+            # 顶层兜底：任何意外异常都不能让这个线程死掉——否则设备永远不再发
+            # DISCOVER、再也拿不到IP，且daemon线程死亡时没有任何日志之外的提示
+            try:
+                if self.assigned_ip:
+                    fail = 0
+                    next_try = 0.0
+                    if self._sleep(1):        # 已拿到 IP，空转检查停止信号
+                        break
+                    continue
+
+                now = time.time()
+                if next_try and now < next_try:
+                    if self._sleep(min(self.RENEW_IDLE_POLL_S, next_try - now)):
+                        break
+                    continue
+
+                # request_ip() 内部在成功时已记录"DHCP获取IP成功"。
+                # 本进程还从没拿到过 IP（= 模拟器刚起、网关还没起来）时，DISCOVER 只等
+                # DISCOVER_FIRST_TIMEOUT_S（1.5s）而不是 5s —— 那是 session28 那 15s 里的 5s。
+                # 之后（含"高负载下漏了 OFFER"）一律回到标准 5s，行为不变。
+                first = (fail == 0 and not self._ever_had_ip)
+                if self.request_ip(discover_timeout=self.DISCOVER_FIRST_TIMEOUT_S if first else None):
+                    fail = 0
+                    next_try = 0.0
+                    continue
+
+                fail += 1
+                interval = self._request_retry_interval(fail)
+                next_try = time.time() + interval
+                if fail == 1:
+                    logger.warning(f"未获取到DHCP响应（网段内可能没有DHCP服务器），"
+                                   f"转入退避重试（首次{interval:.0f}s，上限{self.REQUEST_RETRY_MAX_S:.0f}s）")
+                elif fail % 10 == 0:
+                    logger.warning(f"仍未获取到IP: 已重试{fail}次, 下次{interval:.0f}s后重试")
+            except Exception as e:
+                logger.error(f"DHCP请求循环异常（将继续重试）: {e}")
+                if self._sleep(self.RENEW_IDLE_POLL_S):
+                    break
+
+    def start(self):
+        """启动DHCP客户端（请求线程与续约线程各启动一次，常驻到停止）"""
+        self._stop_event.clear()
+        self.is_running = True
+        self.client_thread = threading.Thread(target=self._request_loop, daemon=True)
+        self.client_thread.start()
+        self.renew_thread = threading.Thread(target=self._renew_loop, daemon=True)
+        self.renew_thread.start()
+
+    def stop(self):
+        """停止DHCP客户端，释放IP"""
+        # 先发停止信号：让请求/续约线程从睡眠里立刻醒来（见 _sleep 说明）
+        self._stop_event.set()
+        # 本机租约缓存里保留这条记录：停下再起时仍可走 INIT-REBOOT 快速续用
+        # （服务器若已把地址分给别人，会回 NAK，我们自动退回 DISCOVER —— 安全）
+        # 再发送DHCP RELEASE通知服务器释放IP
+        if self.assigned_ip:
+            try:
+                self.release_ip()
+                logger.info(f"DHCP客户端停止前已发送RELEASE: {self.mac_address}")
+            except Exception as e:
+                logger.error(f"停止DHCP客户端时发送RELEASE失败: {e}")
+        self.is_running = False
+        safe_join(self.client_thread, timeout=2, name='DHCP请求')
+        safe_join(self.renew_thread, timeout=2, name='DHCP续约')
+        # 注销设备名称
+        if self.device_name:
+            unregister_device_name(self.device_name)
+        
+    def get_ip(self):
+        """获取分配的IP地址"""
+        return self.assigned_ip
+        
+    def get_mac(self):
+        """获取MAC地址"""
+        return self.mac_address
+        
+    def get_device_name(self):
+        """获取设备名称"""
+        return self.device_name
+        
+    def set_lease_time(self, lease_time):
+        """设置租约时间"""
+        self.lease_time = lease_time
+        
+    def get_lease_time(self):
+        """获取租约时间"""
+        return self.lease_time
+        
+    def set_renew_mode(self, renew_mode):
+        """设置续约模式：'protocol'或'config'"""
+        self.renew_mode = renew_mode
+        
+    def get_renew_mode(self):
+        """获取续约模式"""
+        return self.renew_mode
+        
+    def _normalize_ip(self, ip_value):
+        """标准化IP地址为点分十进制字符串，兼容Scapy多种返回类型"""
+        if ip_value is None:
+            return "0.0.0.0"
+        # 已经是标准字符串
+        if isinstance(ip_value, str) and '.' in ip_value:
+            return ip_value
+        # bytes 类型：如 b'\xac\x28\x64\x01'
+        if isinstance(ip_value, bytes):
+            import socket
+            try:
+                return socket.inet_ntoa(ip_value[:4])
+            except Exception:
+                pass
+        # Scapy Net 对象或其他可转换类型
+        try:
+            return str(ip_value)
+        except Exception:
+            pass
+        # 兜底返回
+        return "0.0.0.0"
+
+    def _normalize_mac_or_broadcast(self, mac_value, fallback_broadcast=True):
+        """标准化MAC地址为冒号十六进制格式，非MAC地址时回退到广播地址"""
+        if mac_value is None:
+            return "ff:ff:ff:ff:ff:ff" if fallback_broadcast else "00:00:00:00:00:00"
+        # 已经是标准MAC格式 (xx:xx:xx:xx:xx:xx)
+        if isinstance(mac_value, str) and ':' in mac_value and mac_value.count(':') == 5:
+            return mac_value
+        # bytes 类型 (6字节MAC)
+        if isinstance(mac_value, bytes) and len(mac_value) >= 6:
+            try:
+                return ':'.join(f'{b:02x}' for b in mac_value[:6])
+            except Exception:
+                pass
+        # 看起来像IP地址（含点号但不含冒号）— 不能当MAC用
+        if isinstance(mac_value, str) and '.' in mac_value and ':' not in mac_value:
+            # IP地址被误用于MAC位置，回退到广播
+            return "ff:ff:ff:ff:ff:ff" if fallback_broadcast else "00:00:00:00:00:00"
+        # 尝试str转换
+        try:
+            s = str(mac_value)
+            if ':' in s and s.count(':') == 5:
+                return s
+        except Exception:
+            pass
+        return "ff:ff:ff:ff:ff:ff" if fallback_broadcast else "00:00:00:00:00:00"
+
+    def release_ip(self):
+        """释放IP地址（发送DHCP RELEASE）"""
+        if self.assigned_ip:
+            # 标准化所有IP地址参数，避免Scapy解析异常
+            src_ip = self._normalize_ip(self.assigned_ip)
+            dst_ip = self._normalize_ip(self.server_ip)
+            ciaddr_ip = self._normalize_ip(self.assigned_ip)
+            server_id_ip = self._normalize_ip(self.server_ip)
+            # 标准化MAC地址：self.router可能是IP地址而非有效MAC
+            dst_mac = self._normalize_mac_or_broadcast(self.router)
+
+            xid = self._get_next_transaction_id()
+            release = (Ether(src=self.mac_address, dst=dst_mac) /
+                     IP(src=src_ip, dst=dst_ip) /
+                     UDP(sport=68, dport=67) /
+                     BOOTP(op=1, htype=1, hlen=6, hops=0, xid=xid, secs=0, flags=0,
+                           ciaddr=ciaddr_ip, yiaddr="0.0.0.0", siaddr="0.0.0.0", giaddr="0.0.0.0",
+                           chaddr=self.mac_bytes + b'\x00'*10) /
+                     DHCP(options=[("message-type", "release"),
+                                  ("server_id", server_id_ip),
+                                  "end"]))
+            safe_sendp(release, iface=self.interface, verbose=False)
+
+            self.assigned_ip = None
+
+
+class ScapyTCPConnection:
+    """基于scapy的TCP连接，用于管理单个TCP会话"""
+    
+    def __init__(self, client_ip, client_port, server_ip, server_port, interface, server_mac, memory_config=None, external_mem=None):
+        self.client_ip = client_ip
+        self.client_port = client_port
+        self.server_ip = server_ip
+        self.server_port = server_port
+        self.interface = interface
+        self.server_mac = server_mac
+
+        # TCP状态
+        self.isn = random.randint(1000, 65535)  # 初始序列号
+        self.seq = self.isn + 1  # 下一个发送序列号
+        self.ack = 0  # 下一个期望的接收序列号
+        self.client_seq = 0
+        self.client_ack = 0
+        self.connected = False
+        self.closed = False
+
+        # 获取客户端MAC
+        self.client_mac = None
+
+        # Modbus TCP 分帧器（每个连接一个，支持半包/粘包，见 modbus_framing.py）
+        self.framer = ModbusTcpFramer()
+
+        # 期望收到的下一个 TCP 序号（用于识别重传/乱序，见 handle_data）
+        self.expected_seq = None
+
+        # 最近一次收到本连接报文的时间（空闲连接逐出用，见 handle_tcp_packet）
+        self.last_active = time.time()
+        # 握手时 SYN-ACK 使用的序号（SYN 重传时原样重发，见 resend_syn_ack）
+        self._syn_ack_seq = None
+
+        # Modbus内存配置（如果未提供，使用默认配置）
+        # memory_config格式：{'coils': count, 'disinput': count, 'inputreg': count, 'holdreg': count}
+        # count表示实际定义的寄存器数量（不是字节数）
+        if memory_config is None:
+            self.memory_config = {
+                'coils': 10000,  # 最大支持到地址09999
+                'disinput': 20000,  # 最大支持到地址19999
+                'inputreg': 10000,  # 最大支持到地址39999
+                'holdreg': 10000  # 最大支持到地址49999
+            }
+            # 默认情况下，使用线性映射（索引=地址-偏移）
+            self.address_maps = {
+                'coils': {},
+                'disinput': {},
+                'inputreg': {},
+                'holdreg': {}
+            }
+        else:
+            self.memory_config = memory_config
+            # 检查是否包含地址映射信息
+            # 统一归一化成包装结构 {'addresses','address_map','reverse_map'}：
+            # 历史上调用方传的是扁平 {索引: 地址}（device_manager / memory_service），
+            # 而 _modbus_addr_to_index / _check_addr_range 找的是 'reverse_map' 键 ——
+            # 扁平结构永远落空，静默退回线性映射，非连续地址的 XML 设备会读错寄存器
+            # （连续地址恰好与线性映射重合，所以真机测试一直没暴露）
+            self.address_maps = {
+                'coils': normalize_address_map(memory_config.get('coils_map', {})),
+                'disinput': normalize_address_map(memory_config.get('disinput_map', {})),
+                'inputreg': normalize_address_map(memory_config.get('inputreg_map', {})),
+                'holdreg': normalize_address_map(memory_config.get('holdreg_map', {}))
+            }
+
+        # Modbus内存
+        # 如果传入了外部内存，直接使用；否则创建新内存
+        if external_mem is not None and isinstance(external_mem, dict):
+            self.mem = external_mem
+        else:
+            self.mem = {}
+            # 从memory_config中获取初始值，如果未指定则使用默认值
+            coils_value = self.memory_config.get('coils_value', 1)
+            disinput_value = self.memory_config.get('disinput_value', 1)
+            inputreg_value = self.memory_config.get('inputreg_value', 136)
+            holdreg_value = self.memory_config.get('holdreg_value', 136)
+
+            # 只有count大于0时才初始化该类型的内存
+            if self.memory_config['coils'] > 0:
+                self.mem['coils'] = bytearray([coils_value & 0x01 for i in range(self.memory_config['coils'])])
+            if self.memory_config['disinput'] > 0:
+                self.mem['disinput'] = bytearray([disinput_value & 0x01 for i in range(self.memory_config['disinput'])])
+            if self.memory_config['inputreg'] > 0:
+                # 输入寄存器：使用大端序打包每个寄存器（每个寄存器2字节）
+                byte_count = self.memory_config['inputreg'] * 2
+                self.mem['inputreg'] = bytearray(byte_count)
+                inputreg_value_bytes = struct.pack('>H', inputreg_value & 0xFFFF)
+                for i in range(self.memory_config['inputreg']):
+                    self.mem['inputreg'][i*2:(i+1)*2] = inputreg_value_bytes
+            if self.memory_config['holdreg'] > 0:
+                # 保持寄存器：使用大端序打包每个寄存器（每个寄存器2字节）
+                byte_count = self.memory_config['holdreg'] * 2
+                self.mem['holdreg'] = bytearray(byte_count)
+                holdreg_value_bytes = struct.pack('>H', holdreg_value & 0xFFFF)
+                for i in range(self.memory_config['holdreg']):
+                    self.mem['holdreg'][i*2:(i+1)*2] = holdreg_value_bytes
+
+        # 新增：变化模式配置（每种寄存器类型独立配置）
+        self.change_modes = {
+            'coils': {'mode': 'fixed', 'value': 1, 'flip_time': 1000},
+            'disinput': {'mode': 'fixed', 'value': 1, 'flip_time': 1000},
+            'holdreg': {'mode': 'fixed', 'value': 136, 'min': 0, 'max': 65535, 'step': 100},
+            'inputreg': {'mode': 'fixed', 'value': 136, 'min': 0, 'max': 65535, 'step': 100}
+        }
+
+        # 记录每种寄存器上次更新时的计数值
+        self.last_update_count = {
+            'coils': None,
+            'disinput': None,
+            'holdreg': None,
+            'inputreg': None
+        }
+
+        # 附加状态（用于翻转、递增等模式）
+        self.flip_state = {'coils': False, 'disinput': False}
+        self.current_values = {'holdreg': 0, 'inputreg': 0}
+
+        # 单独配置的寄存器（跳过全局自动更新）
+        self.register_configs = {
+            'coils': {},
+            'disinput': {},
+            'holdreg': {},
+            'inputreg': {}
+        }
+
+        # 响应延迟参数（秒）
+        self.timeout = 0.0
+        # 粘包合并窗口（秒）：>0 时 Modbus 响应不立即发出，先进入 _sticky_buf 合并，
+        # 窗口内同连接再有响应就绪就追加，窗口到期一次性发出（模拟真实设备的粘包）。
+        # 见 handle_data 的响应发送处与 _queue_sticky/_flush_sticky。
+        self.timesticky = 0.0
+        self._sticky_buf = bytearray()        # 粘包合并缓冲（累计的响应字节）
+        self._sticky_timer = None             # 等待中的合并窗口定时器（无则 None）
+        self._sticky_lock = threading.Lock()  # 缓冲/定时器引用互斥（嗅探线程 vs Timer线程）
+
+        # 在途的延迟响应用"世代号"作废旧任务（原来每个响应一个 Timer 线程，
+        # 线程创建/销毁在 100 请求/秒时是明显的开销，见 _delay_scheduler 的说明）：
+        # 连接被 RST/逐出/停止/删除后把世代号 +1，旧任务到点后自己发现过期就丢弃。
+        self._delay_generation = 0
+        # 本连接所属的延时调度分片号（首次 schedule 时算好并缓存，见 _DelaySchedulerPool；
+        # `_delay_shard_mod` 记当时的分片数，分片数变了要重算）
+        self._delay_shard = None
+        self._delay_shard_mod = None
+
+        # 如果传入了外部内存，从内存中读取初始值，同步到flip_state和current_values
+        if external_mem is not None and isinstance(external_mem, dict):
+            self._sync_flip_state_and_current_values()
+
+    def _sync_flip_state_and_current_values(self):
+        """从外部内存同步flip_state和current_values"""
+        try:
+            # 同步线圈和离散输入的flip_state
+            if 'coils' in self.mem and len(self.mem['coils']) > 0:
+                self.flip_state['coils'] = (self.mem['coils'][0] == 1)
+
+            if 'disinput' in self.mem and len(self.mem['disinput']) > 0:
+                self.flip_state['disinput'] = (self.mem['disinput'][0] == 1)
+
+            # 同步保持寄存器和输入寄存器的current_values
+            if 'holdreg' in self.mem and len(self.mem['holdreg']) >= 2:
+                self.current_values['holdreg'] = struct.unpack('>H', self.mem['holdreg'][0:2])[0]
+
+            if 'inputreg' in self.mem and len(self.mem['inputreg']) >= 2:
+                self.current_values['inputreg'] = struct.unpack('>H', self.mem['inputreg'][0:2])[0]
+        except Exception as e:
+            logger.error(f"同步flip_state和current_values失败: {e}")
+
+    def send_packet(self, flags='A', payload=b'', ack_seq=None):
+        """发送TCP包"""
+        # 计算窗口大小等TCP头字段
+        tcp_flags = 0
+        if 'S' in flags:
+            tcp_flags |= 0x02  # SYN
+        if 'A' in flags:
+            tcp_flags |= 0x10  # ACK
+        if 'F' in flags:
+            tcp_flags |= 0x01  # FIN
+        if 'P' in flags:
+            tcp_flags |= 0x08  # PSH
+        if 'R' in flags:
+            tcp_flags |= 0x04  # RST
+
+        # 设置确认号
+        if ack_seq is None and 'A' in flags:
+            ack_seq = self.ack
+
+        # 【关键】先保存当前seq，用于打印
+        current_seq = self.seq
+
+        # 构造TCP包
+        tcp_layer = TCP(sport=self.server_port, dport=self.client_port,
+                       seq=current_seq, ack=ack_seq, flags=tcp_flags,
+                       window=8192)
+
+        # 只有SYN包需要MSS选项
+        if 'S' in flags:
+            tcp_layer.options = [('MSS', 1460)]
+        else:
+            tcp_layer.options = []
+
+        pkt = (Ether(src=self.server_mac, dst=self.client_mac if self.client_mac else 'ff:ff:ff:ff:ff:ff') /
+               IP(src=self.server_ip, dst=self.client_ip) /
+               tcp_layer)
+
+        if payload:
+            pkt = pkt / payload
+            # 【修复】只有携带payload才增加seq；序号按32位回绕，
+            # 否则长连接累计发送超过4GiB后 scapy 构造TCP头失败、连接哑掉
+            self.seq = (self.seq + len(payload)) & 0xFFFFFFFF
+        else:
+            # 【修复】纯ACK包不增加seq
+            if 'S' in flags:
+                self.seq = (self.seq + 1) & 0xFFFFFFFF
+            if 'F' in flags:
+                self.seq = (self.seq + 1) & 0xFFFFFFFF
+
+        safe_sendp(pkt, iface=self.interface, verbose=False)
+        
+    def handle_syn(self, packet):
+        """处理SYN包，完成三次握手"""
+        self.client_mac = packet[Ether].src
+        self.client_seq = packet[TCP].seq
+
+        # 检查SYN包是否携带payload（非标准但某些客户端可能这么做）
+        # 注意：必须用 tcp_payload_bytes——60 字节的短帧（SYN 帧 54 B 补齐到 60 B）
+        # 在 scapy 眼里会多出一个 2 字节 Padding 层，直接用 bytes(payload) 会误判成 TFO 数据
+        syn_payload_len = 0
+        syn_payload = b''
+        if TCP in packet and packet[TCP].payload:
+            syn_payload = tcp_payload_bytes(packet)
+            syn_payload_len = len(syn_payload)
+            # 【修复】即使SYN携带payload，也只确认SYN本身
+            # payload将在后续的ACK包中作为普通数据处理
+            self.ack = (packet[TCP].seq + 1) & 0xFFFFFFFF
+        else:
+            # 标准SYN，只确认SYN本身
+            self.ack = (packet[TCP].seq + 1) & 0xFFFFFFFF
+
+        self.client_ack = self.seq  # 客户端应该确认的序列号
+
+        # SYN 占用一个序号：下一个期望收到的数据从 seq+1 开始（32 位序号空间，要回绕）
+        self.expected_seq = (packet[TCP].seq + 1) & 0xFFFFFFFF
+
+        # 发送SYN-ACK（记录其序号与活跃时间，SYN重传时原样重发，见 resend_syn_ack）
+        self._syn_ack_seq = self.seq
+        self.last_active = time.time()
+        self.send_packet(flags='SA', ack_seq=self.ack)
+
+        # SYN占用一个序列号（send_packet中会自动处理，seq会变成isn+1）
+        self.connected = True
+
+        # 【修复】保存SYN携带的payload，但不作为TFO处理
+        # 将在收到ACK包时，检查该ACK是否包含对SYN payload的确认
+        if syn_payload_len > 0:
+            self.syn_payload = syn_payload
+        else:
+            self.syn_payload = None
+
+    def resend_syn_ack(self):
+        """
+        重发 SYN-ACK（收到同一四元组的 SYN 重传时调用）。
+
+        不重新走 handle_syn（那会重置序号/分帧状态），只用握手时的序号原样重发：
+        发送前临时把 self.seq 换回 SYN-ACK 的序号，发完恢复。
+        """
+        self.last_active = time.time()
+        syn_ack_seq = self._syn_ack_seq if self._syn_ack_seq is not None else self.seq - 1
+        saved_seq = self.seq
+        try:
+            self.seq = syn_ack_seq
+            self.send_packet(flags='SA', ack_seq=self.ack)
+        finally:
+            self.seq = saved_seq
+
+    def _delayed_send(self, payload, generation):
+        """延时调度器线程里的延迟响应发送（连接已关闭/世代过期则丢弃）"""
+        if generation != self._delay_generation or self.closed:
+            return
+        # ack_seq=None：发送时取当时的 self.ack，避免延迟期间 ack 已推进还回旧值
+        self.send_packet(flags='PA', payload=payload, ack_seq=None)
+
+    def _queue_sticky(self, data):
+        """
+        响应字节进入粘包合并缓冲；若无等待中的定时器则启动合并窗口。
+        窗口内同连接再有响应就绪就继续追加，到期由 _flush_sticky 一次性发出。
+        """
+        with self._sticky_lock:
+            self._sticky_buf += data
+            if self._sticky_timer is None:
+                timer = threading.Timer(self.timesticky, self._flush_sticky)
+                timer.daemon = True
+                self._sticky_timer = timer
+                timer.start()
+
+    def _flush_sticky(self):
+        """合并窗口到期（或连接关闭前主动调用）：把累计的响应字节一次发出"""
+        with self._sticky_lock:
+            if not self._sticky_buf:
+                self._sticky_timer = None
+                return
+            payload = bytes(self._sticky_buf)
+            self._sticky_buf.clear()
+            self._sticky_timer = None
+        if self.closed:
+            return
+        # ack_seq=None：发送时取最新 self.ack（同 _delayed_send）；
+        # seq 由 send_packet 按 payload 累计长度递增（内部已做32位回绕）
+        self.send_packet(flags='PA', payload=payload, ack_seq=None)
+
+    def _cancel_sticky_timer(self):
+        """停掉等待中的粘包合并定时器（若有）。连接关闭/被逐出时调用"""
+        with self._sticky_lock:
+            timer = self._sticky_timer
+            self._sticky_timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _cancel_delay_timers(self):
+        """作废所有在途的延迟响应任务（世代号 +1；任务到点后自查过期即丢弃）"""
+        self._delay_generation += 1
+
+    def close_connection(self, reason=''):
+        """
+        连接关闭的统一清理（FIN/RST/空闲逐出/IP变化/设备停止共用）。
+
+        顺序：sticky 缓冲非空先 flush 把累计的响应发出去 → 停掉合并窗口定时器、
+        作废在途延迟响应（世代号 +1）→ 置 closed。
+        此前只有 FIN 路径会置 closed，RST/逐出/清表/停止路径都不置 —— 在途
+        Timer 到点后 _delayed_send/_flush_sticky 拦截不住，照样向已删除的连接发包。
+        """
+        if self.closed:
+            return
+        self._flush_sticky()
+        self._cancel_sticky_timer()
+        self._cancel_delay_timers()
+        self.closed = True
+        
+    def handle_data(self, packet):
+        """
+        处理数据包（统一分帧 + 规范异常响应 + 重传/乱序保护）
+
+        优化点（对照《优化建议.md》第二轮）：
+        1. 半包缓存、粘包多帧一起回（每个连接一个 framer）；
+        2. 原来半包/非 Modbus 数据会被**原样 echo 回去**，现在只回 ACK，不回显；
+        3. 异常码交给 modbus_framing 统一判定（0x01 非法功能 / 0x02 非法地址 /
+           0x03 非法数据值），不再一律回 0x02；
+        4. 用 expected_seq 识别重传与乱序：只有序号连续的数据段才交给分帧器，
+           重传段不重复执行请求（避免写请求做两遍），乱序段丢弃并回 ACK 让对端补发。
+        """
+        if TCP not in packet:
+            return
+
+        self.last_active = time.time()
+
+        # 更新客户端MAC（可能和SYN时不同）
+        if Ether in packet:
+            self.client_mac = packet[Ether].src
+
+        tcp = packet[TCP]
+        seq = tcp.seq
+        # 只认真实负载：`bytes(tcp.payload)` 会把以太网最短帧补齐的 Padding 也算进来（见
+        # tcp_payload_bytes 的说明），那样每个纯 ACK 都会被当成 6 字节数据、把 expected_seq 带偏
+        modbus_data = tcp_payload_bytes(packet)
+
+        # 期望序号：正常由 handle_syn 设置为 SYN.seq+1；直接调用时以本段为基准（兼容）
+        expected = getattr(self, 'expected_seq', None)
+        if expected is None:
+            expected = seq
+            self.expected_seq = expected
+
+        if not modbus_data:
+            # 纯 ACK：不推进序号，也不触发任何处理
+            self.ack = expected
+            self.send_packet(flags='A', ack_seq=self.ack)
+            return
+
+        if seq != expected:
+            # 客户端重传（seq 落后）或乱序（seq 超前）：都不能把这段数据喂给分帧器
+            #   - 重传：再处理一次会让写请求做两遍、读请求重复应答；
+            #   - 乱序：分帧器会把错误位置的数据当成半个请求拼进去，导致后续全乱。
+            # 只回一个指向期望序号的 ACK，让对端补发缺口数据。
+            if seq < expected:
+                logger.debug(f"忽略重传数据段: seq={seq}, expected={expected}")
+            else:
+                logger.debug(f"数据段乱序，等待对端重传缺口: seq={seq}, expected={expected}")
+            self.ack = expected
+            self.send_packet(flags='A', ack_seq=self.ack)
+            return
+
+        # 序号连续：正常处理并推进期望序号（32 位序号空间，要回绕）
+        self.expected_seq = (expected + len(modbus_data)) & 0xFFFFFFFF
+        self.ack = self.expected_seq
+
+        responses = process_frames(self.framer, modbus_data, self._get_modbus_response)
+        if not responses:
+            # 半包 / 非 Modbus / 全零数据：只回 ACK
+            self.send_packet(flags='A', ack_seq=self.ack)
+            return
+
+        # 响应发送优先级：粘包合并窗口 > 响应延迟 > 同步直发
+        if self.timesticky > 0:
+            # 粘包模式：响应进合并缓冲，窗口内再有响应就绪就追加，到期一次性发出
+            self._queue_sticky(b''.join(responses))
+        elif self.timeout > 0:
+            # 响应延迟：交给**按连接分片的延时调度器**（不能在这里 sleep——本回调运行在
+            # "每(接口,端口)一个"的共享嗅探线程上；也不能每个响应起一个 threading.Timer：
+            # response_delay=10 ms 时那是每秒上百个线程的创建/销毁，实测是长尾的主因之一）。
+            # 分片后同一连接仍固定落在同一分片（保序不变），但不再被**全进程唯一**的
+            # 调度线程串行化 —— 那一层单线程是 100ms/50ms 档"周期锁死 540 ms"的直接原因。
+            _delay_scheduler.schedule(self.timeout, self._delayed_send,
+                                      b''.join(responses), self._delay_generation)
+        else:
+            self.send_packet(flags='PA', payload=b''.join(responses), ack_seq=self.ack)
+
+    def set_change_mode(self, mem_type, mode, **params):
+        """
+        设置寄存器变化模式
+
+        :param mem_type: 内存类型 ('coils', 'disinput', 'holdreg', 'inputreg')
+        :param mode: 变化模式 ('fixed', 'flip', 'increment', 'decrement')
+        :param params: 模式参数（如 flip_time, value, min, max, step 等）
+        """
+        if mem_type not in self.change_modes:
+            return
+        # step 是更新间隔（毫秒）：<=0 会在 _update_memory_if_needed 的整除里抛
+        # ZeroDivisionError，异常被吞后该类型寄存器的读取会永远返回"非法地址"
+        step = params.get('step', None)
+        if step is not None and (not isinstance(step, (int, float)) or step <= 0):
+            logger.warning(f"set_change_mode: 非法step参数 {step}，已忽略本次设置")
+            return
+        self.change_modes[mem_type].update({'mode': mode, **params})
+
+        # 清空单独配置（批量设置会覆盖单独配置）
+        if hasattr(self, 'register_configs') and mem_type in self.register_configs:
+            self.register_configs[mem_type].clear()
+
+        # 重置last_update_count，使新配置立即生效
+        timer = GlobalTimer()
+        self.last_update_count[mem_type] = timer.get_count()
+
+        # 如果提供了初始值，更新内存、flip_state或current_values
+        if 'value' in params:
+            value = params['value']
+            
+            # 处理布尔量寄存器（coils, disinput）
+            if mem_type in ['coils', 'disinput']:
+                # 设置内存
+                if mem_type in self.mem:
+                    for i in range(len(self.mem[mem_type])):
+                        self.mem[mem_type][i] = value & 0x01
+                # flip模式：设置flip_state
+                if mode == 'flip':
+                    self.flip_state[mem_type] = (value == 1)
+            
+            # 处理数值型寄存器（holdreg, inputreg）
+            elif mem_type in ['holdreg', 'inputreg']:
+                # 设置内存
+                value_bytes = struct.pack('>H', value & 0xFFFF)
+                if mem_type in self.mem:
+                    for i in range(0, len(self.mem[mem_type]), 2):
+                        self.mem[mem_type][i:i+2] = value_bytes
+
+                # 根据模式设置current_values的初始值
+                if mode == 'fixed':
+                    # 固定值模式：使用配置的值
+                    self.current_values[mem_type] = value
+                elif mode == 'increment':
+                    # 递增模式：从最小值开始
+                    self.current_values[mem_type] = self.change_modes[mem_type].get('min', 0)
+                elif mode == 'decrement':
+                    # 递减模式：从最大值开始
+                    self.current_values[mem_type] = self.change_modes[mem_type].get('max', 65535)
+                else:
+                    # 其他模式：使用配置的值
+                    self.current_values[mem_type] = value
+
+    def _update_memory_if_needed(self, mem_type):
+        """
+        根据全局计时器，检查是否需要更新内存
+        仅在客户端读取时调用，避免后台持续更新
+        
+        :param mem_type: 内存类型
+        """
+        config = self.change_modes[mem_type]
+        mode = config['mode']
+
+        # 固定值模式不需要更新
+        if mode == 'fixed':
+            return
+
+        last_count = self.last_update_count[mem_type]
+        timer = GlobalTimer()
+        elapsed_ms = timer.get_elapsed_ms(last_count)  # 转换为毫秒
+
+        # 首次读取时，立即设置last_count，开始计时
+        if last_count is None:
+            self.last_update_count[mem_type] = timer.get_count()
+            return  # 首次返回初始值
+
+        # 处理线圈和离散输入的翻转模式
+        if mem_type in ['coils', 'disinput']:
+            if mode == 'flip':
+                flip_time = config.get('flip_time', 1000)
+                if elapsed_ms >= flip_time:
+                    # 翻转状态
+                    self.flip_state[mem_type] = not self.flip_state[mem_type]
+                    # 更新所有位（跳过单独配置的寄存器）
+                    new_value = 1 if self.flip_state[mem_type] else 0
+                    for i in range(len(self.mem[mem_type])):
+                        # 索引 → 完整 Modbus 地址：有映射按映射（XML 地址可以不连续），
+                        # 无映射按段基址线性推算（守则 22.7.4）
+                        addr = mapped_address(self.address_maps.get(mem_type) or {}, mem_type, i)
+                        if addr is not None and addr in self.register_configs[mem_type]:
+                            continue  # 跳过单独配置的寄存器
+                        self.mem[mem_type][i] = new_value
+                    # 更新计数值
+                    self.last_update_count[mem_type] = timer.get_count()
+
+        # 处理保持寄存器和输入寄存器的递增/递减模式
+        elif mem_type in ['holdreg', 'inputreg']:
+            step = config.get('step', 100)  # 更新间隔（毫秒）
+            increment = config.get('increment', 1)  # 变化步进（每次更新增加或减少的值）
+            min_val = config.get('min', 0)
+            max_val = config.get('max', 65535)
+
+            if elapsed_ms >= step:
+                # 计算需要递增/递减的次数
+                times = int(elapsed_ms // step)
+                current = self.current_values[mem_type]
+
+                if mode == 'increment':
+                    # 递增：到达最大值后从最小值重新开始
+                    range_size = max_val - min_val + 1
+                    # 总变化量 = 次数 × 步进
+                    total_change = times * increment
+                    # 在范围内循环
+                    total_change_in_range = total_change % range_size
+                    # 计算新值
+                    offset = (current - min_val + total_change_in_range) % range_size
+                    current = min_val + offset
+                elif mode == 'decrement':
+                    # 递减：到达最小值后从最大值重新开始
+                    range_size = max_val - min_val + 1
+                    # 总变化量 = 次数 × 步进
+                    total_change = times * increment
+                    # 在范围内循环
+                    total_change_in_range = total_change % range_size
+                    # 计算新值
+                    offset = (current - min_val - total_change_in_range) % range_size
+                    current = min_val + offset
+
+                self.current_values[mem_type] = current
+
+                # 更新所有寄存器（每个寄存器2字节，跳过单独配置的寄存器）
+                value_bytes = struct.pack('>H', current & 0xFFFF)
+                for i in range(0, len(self.mem[mem_type]), 2):
+                    # 寄存器索引 → 完整 Modbus 地址（有映射按映射，守则 22.7.4）
+                    addr = mapped_address(self.address_maps.get(mem_type) or {}, mem_type, i // 2)
+                    # 跳过单独配置的寄存器
+                    if addr is not None and addr in self.register_configs[mem_type]:
+                        continue
+                    self.mem[mem_type][i:i+2] = value_bytes
+
+                # 更新计数值
+                self.last_update_count[mem_type] = timer.get_count()
+
+    def handle_fin(self, packet):
+        """处理FIN包，关闭连接"""
+        self.last_active = time.time()
+        self.ack = (packet[TCP].seq + 1) & 0xFFFFFFFF
+        # 关连接前：粘包缓冲里还有累计的响应要立即发出，在途延迟响应丢弃（见 close_connection）
+        self.close_connection(reason='对端FIN')
+        self.send_packet(flags='FA', ack_seq=self.ack)
+        
+    def _process_modbus_request(self, data):
+        """
+        处理一批 ModbusTCP 数据（兼容接口，内部走统一分帧）。
+
+        返回本批数据产生的响应（多帧会拼接返回）；半包 / 非 Modbus 数据返回 None。
+        主流程（handle_data）已直接使用 process_frames，以便区分"有响应"与"只回 ACK"。
+        """
+        try:
+            responses = process_frames(self.framer, data, self._get_modbus_response)
+        except Exception as e:
+            logger.error(f"处理Modbus请求异常: {e}")
+            return None
+        return b''.join(responses) if responses else None
+            
+    def _modbus_addr_to_index(self, mem_type, modbus_addr):
+        """
+        将Modbus地址转换为内存索引
+        :param mem_type: 内存类型（'coils', 'disinput', 'inputreg', 'holdreg'）
+        :param modbus_addr: Modbus地址（0-based，来自ModbusTCP协议请求）
+        :return: 内存索引，如果地址不在映射中则返回None
+
+        地址映射说明：
+        - modbus_addr 是ModbusTCP协议中的0-based地址（实际传输的地址）
+        - reverse_map 的键是完整的Modbus地址（1-based）
+        - 线圈（00001-09999）：reverse_map键为1-9999，需要modbus_addr + 1
+        - 离散输入（10001-19999）：reverse_map键为10001-19999，需要modbus_addr + 10001
+        - 输入寄存器（30001-39999）：reverse_map键为30001-39999，需要modbus_addr + 30001
+        - 保持寄存器（40001-49999）：reverse_map键为40001-49999，需要modbus_addr + 40001
+        """
+        # 检查是否有地址映射
+        reverse_map = self.address_maps.get(mem_type, {}).get('reverse_map', {})
+        
+        if reverse_map:
+            # 使用地址映射（仅XML设备）
+            # 将0-based协议地址转换为完整的Modbus地址（1-based）用于查找
+            if mem_type == 'coils':
+                # 线圈：0-based + 1 = 1-based (1-9999)
+                lookup_addr = modbus_addr + 1
+            elif mem_type == 'disinput':
+                # 离散输入：0-based + 10001 = 1-based (10001-19999)
+                lookup_addr = modbus_addr + 10001
+            elif mem_type == 'inputreg':
+                # 输入寄存器：0-based + 30001 = 1-based (30001-39999)
+                lookup_addr = modbus_addr + 30001
+            elif mem_type == 'holdreg':
+                # 保持寄存器：0-based + 40001 = 1-based (40001-49999)
+                lookup_addr = modbus_addr + 40001
+            else:
+                return None
+            
+            return reverse_map.get(lookup_addr)
+        else:
+            # 没有地址映射，使用线性映射（非XML设备）
+            return modbus_addr
+
+    def _check_addr_range(self, mem_type, start_addr, qty):
+        """
+        检查地址范围是否有效
+        :param mem_type: 内存类型
+        :param start_addr: 起始地址（Modbus协议中的0-based地址）
+        :param qty: 数量
+        :return: (是否有效, 结束地址, 起始索引)
+
+        地址映射说明：
+        - start_addr 是ModbusTCP协议中的0-based地址
+        - reverse_map 的键是完整的Modbus地址（1-based）
+        - 需要正确转换地址用于查找
+        """
+        if mem_type not in self.mem:
+            return False, None, None
+        
+        reverse_map = self.address_maps.get(mem_type, {}).get('reverse_map', {})
+        
+        if reverse_map:
+            # 使用地址映射（仅XML设备）
+            # 将0-based协议地址转换为完整的Modbus地址（1-based）用于查找
+            if mem_type == 'coils':
+                start_lookup = start_addr + 1  # 线圈：0-based + 1 = 1-based
+            elif mem_type == 'disinput':
+                start_lookup = start_addr + 10001  # 离散输入：0-based + 10001 = 1-based
+            elif mem_type == 'inputreg':
+                start_lookup = start_addr + 30001  # 输入寄存器：0-based + 30001 = 1-based
+            elif mem_type == 'holdreg':
+                start_lookup = start_addr + 40001  # 保持寄存器：0-based + 40001 = 1-based
+            else:
+                return False, None, None
+            
+            # 检查所有地址是否都在映射中
+            for i in range(qty):
+                lookup_addr = start_lookup + i
+                if lookup_addr not in reverse_map:
+                    return False, None, None
+            
+            # 获取起始索引
+            start_index = reverse_map[start_lookup]
+            end_addr = start_addr + qty - 1
+            return True, end_addr, start_index
+        else:
+            # 没有地址映射，使用线性映射（非XML设备）
+            # 边界以实际内存长度为准（与 CModbusServer 一致），不用 memory_config 的计数——
+            # 部分配置/外部内存场景下两者可能不一致，直接下标还会 KeyError
+            mem_size = len(self.mem[mem_type])
+            if mem_type in ['holdreg', 'inputreg']:
+                mem_size = mem_size // 2
+            if start_addr + qty > mem_size:
+                return False, None, None
+            return True, start_addr + qty - 1, start_addr
+
+    def _get_modbus_response(self, func_code, func_data):
+        """获取Modbus响应数据（支持地址映射）"""
+        try:
+            # 确定内存类型并更新内存
+            if func_code in [1, 5, 15]:
+                mem_type = 'coils'
+            elif func_code in [2]:
+                mem_type = 'disinput'
+            elif func_code in [4]:
+                mem_type = 'inputreg'
+            elif func_code in [3, 6, 16]:
+                mem_type = 'holdreg'
+            else:
+                mem_type = None
+
+            # 根据全局计时器更新内存（延迟更新策略）
+            if mem_type:
+                self._update_memory_if_needed(mem_type)
+
+            if func_code == 1:  # 读取线圈
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('coils', start_addr, qty)
+                if not valid:
+                    return None
+
+                # 收集所有要读取的值（& 0x01 掩码，守则 3.2：异常字节不得污染相邻位）
+                values = bytearray(qty)
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('coils', start_addr + i)
+                    if index is not None:
+                        values[i] = self.mem['coils'][index] & 0x01
+
+                byte_count = (qty + 7) // 8  # 计算需要的字节数
+                result = bytearray()
+                for i in range(byte_count):
+                    byte_val = 0
+                    for j in range(8):
+                        if i * 8 + j < len(values):
+                            byte_val |= (values[i * 8 + j] << j)
+                    result.append(byte_val)
+                return struct.pack('B', byte_count) + bytes(result)
+
+            elif func_code == 2:  # 读取离散输入
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('disinput', start_addr, qty)
+                if not valid:
+                    return None
+
+                # 收集所有要读取的值（& 0x01 掩码，守则 3.2）
+                values = bytearray(qty)
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('disinput', start_addr + i)
+                    if index is not None:
+                        values[i] = self.mem['disinput'][index] & 0x01
+
+                byte_count = (qty + 7) // 8  # 计算需要的字节数
+                result = bytearray()
+                for i in range(byte_count):
+                    byte_val = 0
+                    for j in range(8):
+                        if i * 8 + j < len(values):
+                            byte_val |= (values[i * 8 + j] << j)
+                    result.append(byte_val)
+                return struct.pack('B', byte_count) + bytes(result)
+
+            elif func_code == 3:  # 读取保持寄存器（大端，每个寄存器2字节）
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]  # 寄存器数量
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('holdreg', start_addr, qty)
+                if not valid:
+                    return None
+
+                # 收集所有要读取的值
+                byte_count = qty * 2
+                values = bytearray(byte_count)
+                offset = 0
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('holdreg', start_addr + i)
+                    if index is not None:
+                        values[offset:offset + 2] = self.mem['holdreg'][index * 2:index * 2 + 2]
+                    offset += 2
+
+                return struct.pack('B', byte_count) + bytes(values)
+
+            elif func_code == 4:  # 读取输入寄存器（大端，每个寄存器2字节）
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]  # 寄存器数量
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('inputreg', start_addr, qty)
+                if not valid:
+                    return None
+
+                # 收集所有要读取的值
+                byte_count = qty * 2
+                values = bytearray(byte_count)
+                offset = 0
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('inputreg', start_addr + i)
+                    if index is not None:
+                        values[offset:offset + 2] = self.mem['inputreg'][index * 2:index * 2 + 2]
+                    offset += 2
+
+                return struct.pack('B', byte_count) + bytes(values)
+
+            elif func_code == 5:  # 写单个线圈
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('coils', start_addr, 1)
+                if not valid:
+                    return None
+
+                value = struct.unpack('>H', func_data[2:4])[0]
+                # 线圈值只保存0或1，1个线圈=1bit
+                index = self._modbus_addr_to_index('coils', start_addr)
+                if index is not None:
+                    self.mem['coils'][index] = 1 if value == 0xff00 else 0
+                return func_data  # 返回原值作为响应
+
+            elif func_code == 6:  # 写单个寄存器（大端，每个寄存器2字节）
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('holdreg', start_addr, 1)
+                if not valid:
+                    return None
+
+                value = struct.pack('>H', struct.unpack('>H', func_data[2:4])[0])
+                index = self._modbus_addr_to_index('holdreg', start_addr)
+                if index is not None:
+                    self.mem['holdreg'][index * 2:index * 2 + 2] = value
+                return func_data  # 返回原值作为响应
+
+            elif func_code == 15:  # 写多个线圈（1个线圈=1bit）
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('coils', start_addr, qty)
+                if not valid:
+                    return None
+
+                byte_count = func_data[4]
+                values = func_data[5:5 + byte_count]
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('coils', start_addr + i)
+                    if index is not None:
+                        byte_idx = i // 8
+                        bit_idx = i % 8
+                        if byte_idx < len(values):
+                            self.mem['coils'][index] = (values[byte_idx] >> bit_idx) & 0x01
+                return func_data[:4]
+
+            elif func_code == 16:  # 写多个寄存器（大端，每个寄存器2字节）
+                start_addr = struct.unpack('>H', func_data[0:2])[0]
+                qty = struct.unpack('>H', func_data[2:4])[0]  # 寄存器数量
+
+                # 地址范围检查
+                valid, end_addr, start_index = self._check_addr_range('holdreg', start_addr, qty)
+                if not valid:
+                    return None
+
+                byte_count = func_data[4]  # 字节计数 = qty * 2
+                values = func_data[5:5 + byte_count]
+                offset = 0
+                for i in range(qty):
+                    index = self._modbus_addr_to_index('holdreg', start_addr + i)
+                    if index is not None:
+                        self.mem['holdreg'][index * 2:index * 2 + 2] = values[offset:offset + 2]
+                    offset += 2
+                return func_data[:4]
+
+            else:
+                return None
+
+        except Exception as e:
+            # 记日志后原样抛出：process_frames 会把它映射成 0x04（服务器故障）。
+            # 原来吞掉返回 None，上层统一按 0x02（非法地址）回给客户端——
+            # 真正的故障（索引越界/内存损坏等）被误报成"地址错了"，误导测试结论
+            logger.error(f"Modbus请求处理内部异常(func={func_code}): {e}")
+            raise
+
+
+class CDHCPModbusServer:
+    """DHCP类型的ModbusTCP从站服务器"""
+    
+    def __init__(self, interface, mac_address=None, port=502, lease_time=86400, device_name=None, memory_config=None, device_mem=None, renew_mode='protocol'):
+        """
+        初始化DHCP Modbus服务器
+        :param interface: 网络接口名称
+        :param mac_address: 指定MAC地址，如未指定则自动生成
+        :param port: ModbusTCP端口，默认502
+        :param lease_time: DHCP租约时间（秒）
+        :param device_name: 设备名称（ASCII码，最长16字节），用于DHCP option 61
+        :param memory_config: Modbus内存配置，格式为{'coils': count, 'disinput': count, 'inputreg': count, 'holdreg': count}
+        :param device_mem: 设备内存对象（dict格式），如果传入则直接使用，不创建新的内存
+        :param renew_mode: 续约模式，'protocol'=严格DHCP协议，'config'=使用GUI配置时间
+        """
+        self.interface = interface
+        self.mac_address = mac_address
+        self.port = port
+        self.lease_time = lease_time
+        self.device_name = device_name
+        self.renew_mode = renew_mode
+
+        # 2026-09-20：DHCP 一拿到 IP 就置位这个事件，让 _monitor_dhcp 立刻起 Modbus 服务器
+        # （取代它原来固定 5s 轮询 —— 那是"设备未就绪窗口"里 0~5s 的那一段）
+        self._ip_event = threading.Event()
+        # 创建DHCP客户端
+        self.dhcp_client = CDHCPClient(interface, mac_address, lease_time, device_name, renew_mode,
+                                       on_ip_ready=self._ip_event.set)
+
+        # Modbus服务器相关（基于scapy）
+        self.connections = {}  # (client_ip, client_port) -> ScapyTCPConnection
+        self.clientmap = {}  # 客户端地址到连接对象的映射，兼容静态IP设备的接口
+        self.conn_lock = threading.Lock()
+        self.sniff_thread = None
+        self.arp_thread = None
+        self.monitor_thread = None
+        self._sniff_stop = threading.Event()   # 通知本设备嗅探线程退出（见 _stop_sniffers）
+        self._stop_event = threading.Event()   # 设备级停止信号：让监控线程的睡眠可被立刻打断
+        self._registered = None                # 在共享嗅探器里的注册 (ip, port)，见 virtual_net.py
+        self._arp_mac = None
+        self.is_running = False
+        self.id = uuid.uuid4()
+        self.timeout = 0.0    # 响应延迟时间（秒）
+        self.timesticky = 0.0 # 粘包等待时间（秒）
+
+        # 设备内存（如果传入则直接使用）
+        self.device_mem = device_mem
+
+        # Modbus内存配置（使用传入的配置或默认最大配置）
+        if memory_config is None:
+            self.memory_config = {
+                'coils': 10000,
+                'disinput': 20000,
+                'inputreg': 10000,
+                'holdreg': 10000
+            }
+        else:
+            self.memory_config = memory_config
+
+    def set_memory_config(self, memory_config):
+        """设置Modbus内存配置"""
+        self.memory_config = memory_config
+
+    def set_device_mem(self, device_mem):
+        """设置设备内存对象"""
+        self.device_mem = device_mem
+        
+    def _add_ip_to_interface(self, ip, subnet_mask=None):
+        """将IP地址添加到网络接口（Windows使用netsh）"""
+        if platform.system() != "Windows":
+            return False
+        
+        if subnet_mask is None:
+            subnet_mask = "255.255.255.0"
+        
+        try:
+            # 首先检查IP是否已存在
+            result = syscmd.run(['netsh', 'interface', 'ip', 'show', 'addresses', self.interface],
+                                  capture_output=True, text=True, encoding='gbk', errors='ignore')
+
+            if ip in result.stdout:
+                return True
+
+            # 添加IP地址到接口
+            cmd = ['netsh', 'interface', 'ip', 'add', 'address',
+                   self.interface, ip, subnet_mask]
+            result = syscmd.run(cmd, capture_output=True, text=True, encoding='gbk', errors='ignore')
+
+            if result.returncode == 0:
+                return True
+            else:
+                return False
+
+        except Exception as e:
+            return False
+    
+    def _remove_ip_from_interface(self, ip):
+        """从网络接口移除IP地址"""
+        if platform.system() != "Windows":
+            return False
+        
+        try:
+            cmd = ['netsh', 'interface', 'ip', 'delete', 'address',
+                   self.interface, ip]
+            result = syscmd.run(cmd, capture_output=True, text=True, encoding='gbk', errors='ignore')
+
+            if result.returncode == 0:
+                return True
+            else:
+                return False
+
+        except Exception as e:
+            return False
+
+    def _start_modbus_server(self):
+        """启动ModbusTCP服务器（基于scapy）"""
+        ip = self.dhcp_client.get_ip()
+        if not ip:
+            return False
+
+        mac = self.dhcp_client.get_mac()
+        if not mac:
+            return False
+
+        # 【重要】不要将虚拟IP绑定到真实网卡
+        # DHCP+ModbusTCP设备是完全虚拟的，通过scapy自组包实现通信
+        # 绑定IP会导致ARP冲突，客户端会查询到真实网卡MAC而非虚拟MAC
+
+        try:
+            # 换 IP / 重复启动时先注销旧注册，避免旧 IP 还继续应答
+            self._stop_sniffers()
+            self._sniff_stop = threading.Event()
+
+            # 发给 ARP 应答线程用（共享嗅探器直接回调本设备，不再各自起线程）
+            self._arp_mac = mac
+
+            # 发送免费ARP，宣告IP-MAC映射
+            self._send_gratuitous_arp(ip)
+
+            # 注册到本接口的**共享**嗅探器：ARP 与 TCP 都由它按目的 IP 分发。
+            # 原来这里每台设备各起一个 ARP 嗅探 + 一个 TCP 嗅探，
+            # N 台设备 = 2N 个 Npcap 句柄，且每包 O(N) 次回调（见 virtual_net.py 说明）。
+            get_dispatcher(self.interface).register(ip, mac, self.port, self)
+            self._registered = (ip, self.port)
+            logger.info(f"ModbusTCP服务器已启动: {ip}:{self.port}, MAC: {mac}")
+            return True
+        except Exception as e:
+            logger.error(f"启动ModbusTCP服务器失败({ip}:{self.port}): {e}")
+            return False
+
+    def _stop_sniffers(self):
+        """
+        注销本设备在共享嗅探器里的注册。
+
+        优化点（历史）：原来两个循环是 `sniff(..., store=0)` 一次性阻塞到底，只在回调里
+        判断 `self.is_running` 来决定"不响应"，线程本身**永远不会退出**，Npcap 句柄也不释放；
+        反复停止/启动设备会堆积线程与抓包句柄，现场日志里的
+        `Error opening adapter: 系统资源不足` / `句柄无效` 就属于这类资源耗尽。
+
+        现在嗅探器是**每接口/每端口共享**的（见 virtual_net.py），本方法只把自己从
+        注册表摘掉；最后一个设备注销时共享嗅探器会自行关闭并释放句柄。
+        """
+        if getattr(self, '_sniff_stop', None) is not None:
+            self._sniff_stop.set()
+        registered = getattr(self, '_registered', None)
+        if registered is not None:
+            self._registered = None
+            try:
+                release_dispatcher(self.interface, registered[0], registered[1])
+            except Exception as e:
+                logger.error(f"注销共享嗅探器失败({self.interface}): {e}")
+        # 兼容旧字段（不再有独立线程，保持为 None 便于外部检查）
+        self.arp_thread = None
+        self.sniff_thread = None
+
+    # ------------------------------------------------------------ 共享嗅探器的回调
+    def respond_arp(self, packet, mac):
+        """应答 ARP 请求（由共享嗅探器按目标 IP 分发调用）"""
+        from scapy.layers.l2 import ARP
+        arp_response = Ether(src=mac, dst=packet[Ether].src) / \
+            ARP(pdst=packet[ARP].psrc, hwdst=packet[ARP].hwsrc,
+                psrc=packet[ARP].pdst, hwsrc=mac, op=2)      # op=2 = ARP 响应
+        safe_sendp(arp_response, iface=self.interface, verbose=False)
+
+    def _send_rst(self, packet, mac):
+        """
+        对无法投递的入站 TCP 包回规范 RST（RST+ACK），让对端协议栈立即断开，
+        而不是挂到 connect/重传超时。
+
+        要点（对照旧实现 `TCP(flags='R', seq=0)` 被现代协议栈直接丢弃的问题）：
+        - Ether 必须填 src=虚拟MAC，否则 scapy 会填宿主机真实MAC，对端可能对不上；
+        - 带 ACK 位，确认号 = 对端seq + 段长（SYN/FIN 各占一个序号），
+          这是 RFC 793 对"非ACK段"的规范 RST 形式，对端才会认可；
+        - 收到 RST 绝不回 RST（防 RST 对发）。
+        """
+        tcp = packet[TCP]
+        if tcp.flags & 0x04:  # 不对 RST 回 RST
+            return
+        seg_len = len(tcp_payload_bytes(packet))   # 只算真实负载，Padding 不算（否则确认号多出几字节）
+        if tcp.flags & 0x02:  # SYN 占一个序号
+            seg_len += 1
+        if tcp.flags & 0x01:  # FIN 占一个序号
+            seg_len += 1
+        rst = (Ether(src=mac, dst=packet[Ether].src) /
+               IP(src=packet[IP].dst, dst=packet[IP].src) /
+               TCP(sport=tcp.dport, dport=tcp.sport, flags='RA',
+                   seq=0, ack=(tcp.seq + seg_len) & 0xFFFFFFFF))
+        safe_sendp(rst, iface=self.interface, verbose=False)
+
+    def handle_tcp_packet(self, packet, mac):
+        """
+        处理本设备虚拟 IP 上的 Modbus TCP 报文
+        （由共享嗅探器按目的 IP 分发调用；逻辑与原 _tcp_sniff_loop 的回调一致）
+        """
+        if not self.is_running or self._sniff_stop.is_set():
+            return
+
+        tcp = packet[TCP]
+        ip = packet[IP].dst
+        port = self.port
+
+        client_ip = packet[IP].src
+        client_port = tcp.sport
+        conn_key = (client_ip, client_port)
+
+        # 检查是否是新的SYN连接请求（TCP连接上限：4个）
+        MAX_CONNECTIONS = 4      # TCP连接上限
+        IDLE_EVICT_SECONDS = 120  # 空闲超过该时长的连接可被逐出（对端异常断开又没发FIN/RST的场景）
+        if tcp.flags & 0x02:  # SYN
+            need_rst = False
+            with self.conn_lock:
+                existing = self.connections.get(conn_key)
+                if existing is not None:
+                    # 同一四元组的 SYN：要区分"SYN 重传"和"对端重开连接（四元组复用）"：
+                    #   - 重传：SYN 序号与握手时相同且连接没关闭 → 原样重发 SYN-ACK；
+                    #   - 复用：序号不同（或旧连接已关闭）→ 旧连接的 ack/expected_seq 已经过期，
+                    #     再重发就是"确认号属于上一轮"的 SYN-ACK，lwIP 会按规范回 RST
+                    #     （实测 41 次，见 capture2 分析报告 §2），必须丢掉旧连接重新握手。
+                    same_attempt = (getattr(existing, 'client_seq', None) == tcp.seq
+                                    and not getattr(existing, 'closed', False))
+                    if same_attempt:
+                        existing.resend_syn_ack()
+                        return
+                    logger.info(f"四元组复用，重建连接: {conn_key}"
+                                f"（旧 client_seq={getattr(existing, 'client_seq', None)}"
+                                f" 新 seq={tcp.seq}）")
+                    stale = self.connections.pop(conn_key)
+                    stale.close_connection(reason='四元组复用')
+                    self.clientmap.pop(conn_key, None)
+                # 连接数达上限时，先逐出空闲连接，再决定是否拒绝
+                if len(self.connections) >= MAX_CONNECTIONS:
+                    now = time.time()
+                    idle_keys = [k for k, c in self.connections.items()
+                                 if now - c.last_active > IDLE_EVICT_SECONDS]
+                    for k in idle_keys:
+                        logger.info(f"连接数已满，逐出空闲连接: {k}")
+                        evicted = self.connections.pop(k)
+                        # 被逐出的连接：统一清理粘包/延迟定时器并置 closed，
+                        # 避免Timer在连接死后还发包
+                        evicted.close_connection(reason='空闲逐出')
+                        self.clientmap.pop(k, None)
+                if len(self.connections) >= MAX_CONNECTIONS:
+                    need_rst = True
+                else:
+                    # 使用设备内存（如果存在），否则使用memory_config创建新内存
+                    conn = ScapyTCPConnection(client_ip, client_port, ip, port,
+                                              self.interface, mac,
+                                              self.memory_config, self.device_mem)
+                    conn.timeout = self.timeout
+                    conn.timesticky = self.timesticky
+                    conn.handle_syn(packet)
+                    self.connections[conn_key] = conn
+                    self.clientmap[conn_key] = conn  # 同步到clientmap
+            if need_rst:
+                # 仍然满：回规范RST（带src MAC与ACK位），让对端立即失败而不是挂到超时
+                self._send_rst(packet, mac)
+            return
+
+        # 处理已建立的连接
+        elif conn_key in self.connections:
+            conn = self.connections[conn_key]
+
+            if tcp.flags & 0x04:  # RST：对端要求立即断开，清理连接
+                # 统一清理：粘包缓冲先发出，粘包/延迟定时器全部停掉并置 closed，
+                # 否则在途 Timer 到点还会向这个已删除的连接发包
+                conn.close_connection(reason='对端RST')
+                with self.conn_lock:
+                    self.connections.pop(conn_key, None)
+                    self.clientmap.pop(conn_key, None)
+            elif tcp.flags & 0x01:  # FIN
+                conn.handle_fin(packet)
+                with self.conn_lock:
+                    # 上面的成员检查在锁外，期间可能被监控/停止线程清表：
+                    # 用 pop 带默认值，避免 del 抛 KeyError 到嗅探线程
+                    self.connections.pop(conn_key, None)
+                    self.clientmap.pop(conn_key, None)
+            elif tcp_payload_bytes(packet):  # 有真实数据（纯 ACK 的 Padding 不算，见 tcp_payload_bytes）
+                conn.handle_data(packet)
+
+        else:
+            # 未知四元组的非SYN包（连接已关闭后的迟到包/重传等）：
+            # 绝不能转给同IP的其他连接（会串会话、污染别的连接的分帧器），
+            # 按RFC 793回规范RST让对端立即断开
+            self._send_rst(packet, mac)
+
+    def _send_gratuitous_arp(self, ip, offline=False):
+        """发送免费ARP，主动宣告IP-MAC映射"""
+        from scapy.layers.l2 import ARP
+        
+        try:
+            # 构造免费ARP包（广播）
+            gratuitous_arp = Ether(src=self.dhcp_client.get_mac(), dst='ff:ff:ff:ff:ff:ff') / \
+                            ARP(pdst=ip, psrc=ip, hwsrc=self.dhcp_client.get_mac(), op=1)
+
+            safe_sendp(gratuitous_arp, iface=self.interface, verbose=False)
+        except Exception as e:
+            pass
+
+    def _monitor_dhcp(self):
+        """
+        监控DHCP状态，IP变化时重启Modbus服务器。
+
+        优化点：原来 IP 变化/丢失时只清空连接表，**不停止旧 IP 的 ARP/TCP 嗅探线程**：
+        - 旧线程继续用旧 IP 应答，设备会同时响应新旧两个地址；
+        - 每换一次 IP 就多堆积两个线程与两个 Npcap 句柄。
+        现在 IP 变化或丢失时先 `_stop_sniffers()`，置 modbus_running=False，
+        等拿到新 IP 再由下面重新启动一套干净的嗅探线程。
+        """
+        modbus_running = False
+        previous_ip = None
+
+        while self.is_running and not self._stop_event.is_set():
+            current_ip = self.dhcp_client.get_ip()
+
+            # 检查IP是否变化
+            ip_changed = False
+            if current_ip != previous_ip:
+                ip_changed = True
+                previous_ip = current_ip
+
+            # IP 变化或丢失：先停掉旧 IP 的嗅探，并清理连接
+            if ip_changed:
+                self._stop_sniffers()
+                modbus_running = False
+                with self.conn_lock:
+                    # 清表前统一关闭各连接：否则它们的粘包/延迟定时器还会向旧IP发包
+                    for conn in self.connections.values():
+                        conn.close_connection(reason='IP变化')
+                    self.connections.clear()
+                    self.clientmap.clear()
+
+            # 如果IP可用但Modbus服务器未运行，则启动
+            if current_ip and not modbus_running:
+                if self._start_modbus_server():
+                    modbus_running = True
+
+            # 可中断睡眠（2026-09-20 改）：① stop() 立刻退出；② DHCP 拿到 IP 的事件
+            # 立刻唤醒（事件驱动）；③ 兜底每 0.5s 轻量复查一次。原来是固定 5s 轮询，
+            # 那就是"设备未就绪窗口"里 0~5s 的那一段（session28：15:40:46~49 拿到租约，
+            # Modbus 服务器却要等下一次轮询才起）。循环体只有属性读取与比较，0.5s 一次很轻。
+            if self._ip_event.wait(0.5):
+                self._ip_event.clear()
+            
+    def _stop_modbus_server(self):
+        """停止ModbusTCP服务器"""
+        # 获取虚拟IP用于发送下线通知
+        ip = self.dhcp_client.get_ip()
+
+        # 先停掉 ARP 响应与 TCP 嗅探线程（释放 Npcap 句柄，见 _stop_sniffers 说明）
+        self._stop_sniffers()
+
+        with self.conn_lock:
+            # 关闭所有连接（统一清理：粘包缓冲先发出，粘包/延迟定时器停掉并置 closed）
+            for conn in self.connections.values():
+                try:
+                    conn.close_connection(reason='设备停止')
+                    conn.send_packet(flags='FA')
+                except Exception:
+                    pass
+            self.connections.clear()
+            self.clientmap.clear()
+
+        # 发送免费ARP通知客户端虚拟IP已失效
+        if ip:
+            self._send_gratuitous_arp(ip, offline=True)
+            
+    def start(self):
+        """启动DHCP Modbus服务器"""
+        self._stop_event.clear()
+        self.is_running = True
+
+        # 启动DHCP客户端（内部启动请求线程 + 续约线程）
+        self.dhcp_client.start()
+
+        # 启动监控线程（保存引用，停止时可安全回收）
+        self.monitor_thread = threading.Thread(target=self._monitor_dhcp, daemon=True)
+        self.monitor_thread.start()
+
+        logger.info(f"DHCP Modbus服务器已启动，接口: {self.interface}")
+
+    def stop(self):
+        """停止DHCP Modbus服务器"""
+        # 分段计时：批量停止"越到后面越慢"要能看出是哪一段吃掉的（见 docs/源码优化说明.md §9.38）
+        _t0 = time.time()
+        # 先置停止信号：监控线程在可中断睡眠里，立刻退出（见 _monitor_dhcp）
+        self._stop_event.set()
+        self.is_running = False
+
+        # 先停Modbus服务器：此刻 assigned_ip 还在，"下线"免费ARP发得出去
+        # （原来先 dhcp_client.stop()，其内部 release_ip 把 assigned_ip 清空后，
+        #  _stop_modbus_server 里永远拿不到IP，下线ARP从未发出过）
+        self._stop_modbus_server()
+        _t1 = time.time()
+
+        # 停止DHCP客户端（内部安全 join 请求/续约线程，停止前发送RELEASE）
+        self.dhcp_client.stop()
+        _t2 = time.time()
+
+        # 回收监控线程（原来 monitor_thread 是局部变量，无法 join，只能随 daemon 退场）
+        safe_join(self.monitor_thread, timeout=6, name='DHCP状态监控')
+        self.monitor_thread = None
+        _t3 = time.time()
+
+        logger.info(f"DHCP Modbus服务器已停止，接口: {self.interface}"
+                    f"（耗时 {(_t3 - _t0) * 1000:.0f}ms = Modbus+嗅探 {(_t1 - _t0) * 1000:.0f}ms"
+                    f" + DHCP {(_t2 - _t1) * 1000:.0f}ms + 监控join {(_t3 - _t2) * 1000:.0f}ms）")
+        
+    def get_modbus_server(self):
+        """获取Modbus服务器实例（兼容接口，返回自身）"""
+        return self
+        
+    def get_ip(self):
+        """获取当前IP"""
+        return self.dhcp_client.get_ip()
+        
+    def get_mac(self):
+        """获取MAC地址"""
+        return self.dhcp_client.get_mac()
+        
+    def get_device_name(self):
+        """获取设备名称"""
+        return self.dhcp_client.get_device_name()
+        
+    def set_lease_time(self, lease_time):
+        """设置DHCP租约时间"""
+        self.dhcp_client.set_lease_time(lease_time)
+        
+    def get_lease_time(self):
+        """获取DHCP租约时间"""
+        return self.dhcp_client.get_lease_time()
+        
+    def set_renew_mode(self, renew_mode):
+        """设置DHCP续约模式"""
+        self.renew_mode = renew_mode
+        self.dhcp_client.set_renew_mode(renew_mode)
+        
+    def get_renew_mode(self):
+        """获取DHCP续约模式"""
+        return self.renew_mode
+        
+    def getid(self):
+        """获取服务器ID"""
+        return self.id
+        
+    # Modbus操作方法（所有连接共享内存）
+    def snapshot_connections(self):
+        """
+        返回当前连接对象的安全快照（list 拷贝），供 core 层在锁外遍历使用。
+
+        调用方拿到的是列表副本，遍历期间连接的增删不会影响本次遍历；
+        但连接对象本身是共享引用，读写其成员需自行注意线程安全。
+        """
+        with self.conn_lock:
+            return list(self.connections.values())
+
+    def setmemvalue(self, **kwargs):
+        """设置寄存器值"""
+        blocktype = kwargs.get('blocktype', None)
+        if blocktype is None:
+            return
+            
+        with self.conn_lock:
+            # 更新所有连接的内存
+            for conn in self.connections.values():
+                try:
+                    self._set_connection_mem(conn, **kwargs)
+                except ValueError as e:
+                    # 越界等参数错误不能吞：记日志并向上抛，让调用方知道写入失败
+                    logger.error(f"设置寄存器值失败: {e}")
+                    raise
+                except Exception:
+                    pass
+                    
+    def getmemvalue(self, **kwargs):
+        """获取寄存器值（从第一个连接获取）"""
+        with self.conn_lock:
+            if self.connections:
+                conn = next(iter(self.connections.values()))
+                return self._get_connection_mem(conn, **kwargs)
+        return ()
+        
+    def _set_connection_mem(self, conn, **kwargs):
+        """设置单个连接的内存"""
+        blocktype = kwargs.get('blocktype', None)
+        mem = conn.mem.get(blocktype, None)
+        if not mem:
+            return
+            
+        datatype = kwargs.get('datatype', None)
+        startindex = kwargs.get('startindex', None)
+        datanum = kwargs.get('datanum', None)
+        value = kwargs.get('value', None)
+        be = kwargs.get('bigend', None)
+        datalenth = 0
+
+        if None in [mem, startindex, datanum, value, datatype, be]:
+            return
+
+        startindex = int(startindex)
+        datanum = int(datanum)
+        be = int(be)
+
+        if datatype == 'bool':
+            # 边界检查：越界直接抛错，不要静默写到错误位置
+            if startindex < 0 or datanum < 0 or startindex + datanum > len(mem):
+                raise ValueError(f"写入越界: blocktype={blocktype}, startindex={startindex}, "
+                                 f"datanum={datanum}, memlen={len(mem)}")
+            # 【修复】线圈值只保存0或1，保持一致性
+            if value in [0, 'False', 'off', 'false', 'OFF', '0']:
+                mem[startindex: startindex + datanum] = bytearray([0 for i in range(datanum)])
+            else:
+                mem[startindex: startindex + datanum] = bytearray([1 for i in range(datanum)])
+        else:
+            # 非bool：startindex 是寄存器号，乘以2才是字节偏移
+            # （原来没乘，与 _get_connection_mem 的读取位置差一倍，写读的不是同一个寄存器）
+            startindex *= 2
+            fmt = ''
+            if datatype == 'int':
+                value = int(value)
+                fmt = 'h' * datanum
+                datalenth += 2 * datanum
+            elif datatype == 'uint':
+                value = int(value)
+                fmt = 'H' * datanum
+                datalenth += 2 * datanum
+            elif datatype == 'dnt':
+                value = int(value)
+                fmt = 'i' * datanum
+                datalenth += 4 * datanum
+            elif datatype == 'udint':
+                value = int(value)
+                fmt = 'I' * datanum
+                datalenth += 4 * datanum
+            elif datatype == 'float':
+                value = float(value)
+                fmt = 'f' * datanum
+                datalenth += 4 * datanum
+
+            if fmt == '':
+                return
+
+            # 边界检查：越界直接抛错（bytearray 切片越界赋值会静默写到错误位置）
+            if startindex < 0 or startindex + datalenth > len(mem):
+                raise ValueError(f"写入越界: blocktype={blocktype}, startindex={startindex}, "
+                                 f"datalenth={datalenth}, memlen={len(mem)}")
+
+            if be > 0:
+                fmt = '>' + fmt
+            data = struct.pack(fmt, *list([value] * datanum))
+            mem[startindex:startindex + datalenth] = data
+            
+    def _get_connection_mem(self, conn, **kwargs):
+        """获取单个连接的内存"""
+        ret = ()
+        blocktype = kwargs.get('blocktype', None)
+        if blocktype is None:
+            return ret
+            
+        mem = conn.mem.get(blocktype, None)
+        datatype = kwargs.get('datatype', None)
+        startindex = kwargs.get('startindex', None)
+        datanum = kwargs.get('datanum', None)
+        be = kwargs.get('bigend', None)
+        
+        if None in [mem, startindex, datanum, datatype, be]:
+            return ret
+            
+        startindex = int(startindex)
+        datanum = int(datanum)
+        be = int(be)
+
+        if datatype == 'bool':
+            # 边界检查：越界直接抛错
+            if startindex < 0 or datanum < 0 or startindex + datanum > len(mem):
+                raise ValueError(f"读取越界: blocktype={blocktype}, startindex={startindex}, "
+                                 f"datanum={datanum}, memlen={len(mem)}")
+            ret = tuple(map(lambda x: x > 0, mem[startindex: startindex + datanum]))
+            return ret
+
+        # 非bool：寄存器号 → 字节偏移
+        startindex *= 2
+
+        fmt = ''
+        datalenth = 0
+        if datatype == 'int':
+            fmt = 'h' * datanum
+            datalenth += 2 * datanum
+        elif datatype == 'uint':
+            fmt = 'H' * datanum
+            datalenth += 2 * datanum
+        elif datatype == 'dnt':
+            fmt = 'i' * datanum
+            datalenth += 4 * datanum
+        elif datatype == 'udint':
+            fmt = 'I' * datanum
+            datalenth += 4 * datanum
+        elif datatype == 'float':
+            fmt = 'f' * datanum
+            datalenth += 4 * datanum
+
+        if fmt == '':
+            return ret
+
+        # 边界检查：越界直接抛错（原来切片变短后 struct.unpack 抛 struct.error，难以定位）
+        if startindex < 0 or startindex + datalenth > len(mem):
+            raise ValueError(f"读取越界: blocktype={blocktype}, startindex={startindex}, "
+                             f"datalenth={datalenth}, memlen={len(mem)}")
+
+        if be > 0:
+            fmt = '>' + fmt
+        ret = struct.unpack(fmt, mem[startindex:startindex + datalenth])
+        return ret
+        
+    def setflag(self, flag):
+        """设置标志（占位符）"""
+        pass
+            
+    def set_timeout(self, timeout):
+        """设置响应延迟时间（秒），同步到所有已建立的TCP连接"""
+        self.timeout = timeout
+        with self.conn_lock:
+            for conn in self.connections.values():
+                conn.timeout = timeout
+            
+    def set_timesticky(self, timesticky):
+        """设置粘包等待时间（秒），同步到所有已建立的TCP连接"""
+        self.timesticky = timesticky
+        with self.conn_lock:
+            for conn in self.connections.values():
+                conn.timesticky = timesticky
+            
+    def setdatachangemode(self, mode=0, intval=1000):
+        """设置数据变化模式（占位符）"""
+        pass
+        
+    def export_to_xml(self, filepath):
+        """
+        导出设备信息为XML文件
+        :param filepath: 输出文件路径
+        :return: 是否成功
+        """
+        try:
+            root = ET.Element('NIICADEVICE')
+            
+            # 文件头
+            header = ET.SubElement(root, 'NIICAFileHeader')
+            ET.SubElement(header, 'version').text = '1.0'
+            ET.SubElement(header, 'revison').text = '1.0'
+            ET.SubElement(header, 'Creator').text = 'NIICA'
+            
+            # 设备类型描述
+            type_desc = ET.SubElement(root, 'NIICADEVICETypeDescription')
+            
+            attr_id = 0
+            
+            # 导出设备基础信息（静态信息，从41001开始）
+            with self.conn_lock:
+                # 获取第一个连接的内存作为基础
+                if self.connections:
+                    conn = next(iter(self.connections.values()))
+                    mem = conn.mem
+                else:
+                    # 设备没在运行（无连接）时也要导出配置属性：优先用服务端已配置的内存
+                    # （XML 设备的真实配置值就在 self.device_mem 里），没有才按地址映射造临时内存。
+                    # 原来这里是写死的 1024 字节临时内存，而属性偏移从 41001 起就需要 2000+
+                    # 字节，越界读出来只能是空 —— 于是"没启动的设备"导出的 XML 属性全空。
+                    # 注意：CDHCPModbusServer 自身没有 mem/address_maps 属性（那是
+                    # ScapyTCPConnection 连接对象的），地址映射要从 memory_config 里
+                    # 各 mem_type+'_map' 重建为 build_export_memory 期望的形状
+                    # （{mem_type: {'reverse_map': {...}}}，见 _export_memory_size）。
+                    export_maps = {}
+                    if isinstance(self.memory_config, dict):
+                        for mem_type in ('coils', 'disinput', 'inputreg', 'holdreg'):
+                            sub_map = self.memory_config.get(f'{mem_type}_map')
+                            if isinstance(sub_map, dict):
+                                export_maps[mem_type] = sub_map
+                    mem = build_export_memory(self.device_mem, export_maps)
+                    
+                # 以下属性导出对"有无连接"都执行：原来整段误写在 else 分支里，有连接时导出的XML没有任何属性
+                # 设备类型ID (41001)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_TYPE_ID', '设备类型ID',
+                                  'STRING', 'NA', 'RO', 41001, 2, 'STATIC', 
+                                  self._decode_string(mem['holdreg'], (41001-40001)*2, 4, ''))
+                
+                # 设备类型名称 (41003)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_TYPE_NAME', '设备类型名称',
+                                  'STRING', 'NA', 'RO', 41003, 16, 'STATIC',
+                                  self._decode_string(mem['holdreg'], (41003-40001)*2, 32, 'DHCP Modbus Device'))
+                
+                # 设备名称 (41087)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_NAME', '设备名称',
+                                  'STRING', 'NA', 'RO', 41087, 16, 'STATIC',
+                                  self.device_name if self.device_name else '')
+                
+                # 制造商ID (41019)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_MAN_ID', '制造商ID',
+                                  'STRING', 'NA', 'RO', 41019, 4, 'STATIC',
+                                  self._decode_string(mem['holdreg'], (41019-40001)*2, 8, ''))
+                
+                # 制造商名称 (41023)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_MAN_NAME', '制造商名称',
+                                  'STRING', 'NA', 'RO', 41023, 64, 'STATIC',
+                                  self._decode_string(mem['holdreg'], (41023-40001)*2, 128, ''))
+                
+                # 设备型号 (41103)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DEVICE_MODEL', '设备型号',
+                                  'STRING', 'NA', 'RO', 41103, 16, 'STATIC',
+                                  'CMDB-DHCP-V1.0')
+                
+                # 硬件版本 (41119)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'HW_REV', '硬件版本',
+                                  'STRING', 'NA', 'RO', 41119, 4, 'STATIC',
+                                  '1.0')
+                
+                # 软件版本 (41123)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'SW_REV', '软件版本',
+                                  'STRING', 'NA', 'RO', 41123, 4, 'STATIC',
+                                  '1.0')
+                
+                # 设备描述文件版本 (41127)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'DD_REV', '设备描述文件版本',
+                                  'STRING', 'NA', 'RO', 41127, 4, 'STATIC',
+                                  '1.0')
+                
+                # 设备序列号 (41131)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'SER_NUM', '设备序列号',
+                                  'STRING', 'NA', 'RO', 41131, 16, 'STATIC',
+                                  str(self.id))
+                
+                # 制造日期 (41147)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'MANU_DATE', '制造日期',
+                                  'STRING', 'NA', 'RO', 41147, 5, 'STATIC',
+                                  datetime.now().strftime('%y%m%d'))
+                
+                # 设备位号 (40001)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'TAG_NAME', '设备位号',
+                                  'STRING', 'NA', 'RW', 40001, 16, 'CONFIG',
+                                  self._decode_string(mem['holdreg'], 0, 32, ''))
+                
+                # 安装日期 (40017)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'INSTAL_DATE', '安装日期',
+                                  'STRING', 'NA', 'RW', 40017, 5, 'CONFIG',
+                                  datetime.now().strftime('%y%m%d'))
+                
+                # 功能用途 (40022)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'SERVICE', '功能用途',
+                                  'STRING', 'NA', 'RW', 40022, 32, 'CONFIG',
+                                  self._decode_string(mem['holdreg'], (40022-40001)*2, 64, ''))
+                
+                # 安装位置 (40054)
+                attr_id += 1
+                self._add_attribute(type_desc, attr_id, 'LOCATION', '安装位置',
+                                  'STRING', 'NA', 'RW', 40054, 32, 'CONFIG',
+                                  self._decode_string(mem['holdreg'], (40054-40001)*2, 64, ''))
+            
+            # 输出XML文件
+            tree = ET.ElementTree(root)
+            ET.indent(tree, space='\t')
+            tree.write(filepath, encoding='utf-8', xml_declaration=True)
+
+            return True
+
+        except Exception as e:
+            # 不能静默失败：导出路径上的任何异常（属性缺失/编码/写盘）都要留痕
+            logger.error(f"导出XML配置失败({filepath}): {e}")
+            return False
+    
+    def _add_attribute(self, parent, attr_id, tag, description, datatype, unit, access, 
+                       modbus_addr, reg_len, set_info_name, data, enum_definitions=None, bit_definitions=None):
+        """添加属性节点到XML"""
+        attr = ET.SubElement(parent, 'NIICAAttribute')
+        ET.SubElement(attr, 'AttrID').text = str(attr_id)
+        ET.SubElement(attr, 'TAG').text = tag
+        ET.SubElement(attr, 'AttrDescription').text = description
+        ET.SubElement(attr, 'DATATYPE').text = datatype
+        ET.SubElement(attr, 'UNIT').text = unit
+        ET.SubElement(attr, 'ACCESS').text = access
+        ET.SubElement(attr, 'MODBUS_ADDR').text = str(modbus_addr)
+        ET.SubElement(attr, 'REG_LEN').text = str(reg_len)
+        ET.SubElement(attr, 'SetInfoName').text = set_info_name
+        ET.SubElement(attr, 'DATA').text = str(data) if data is not None else ''
+        
+        # 添加枚举定义（如果有）
+        if enum_definitions:
+            enum_def = ET.SubElement(attr, 'EnumDefinitions')
+            for idx, value in enum_definitions.items():
+                item = ET.SubElement(enum_def, 'Item')
+                item.set('index', str(idx))
+                item.text = value
+        
+        # 添加位定义（如果有，用于UINT16-BIT类型）
+        if bit_definitions:
+            bit_def = ET.SubElement(attr, 'BitDefinitions')
+            for idx, value in bit_definitions.items():
+                item = ET.SubElement(bit_def, 'Item')
+                item.set('index', str(idx))
+                item.text = value
+    
+    def _decode_string(self, mem, offset, length, default=''):
+        """安全地解码字节数组为字符串"""
+        try:
+            if offset + length <= len(mem):
+                data = mem[offset:offset + length]
+                # 尝试解码为ASCII，忽略错误
+                return data.decode('ascii', errors='ignore').rstrip('\x00')
+        except Exception:
+            pass
+        return default
+    
+    @staticmethod
+    @staticmethod
+    def _calculate_memory_config_from_attributes(attributes):
+        """
+        根据属性列表计算所需的内存配置（优化版，支持地址映射）
+        :param attributes: 属性列表
+        :return: 内存配置字典 {memory_type: count, address_map, reverse_map}
+        """
+        # 收集每个内存类型实际使用的所有寄存器地址
+        addresses_map = {
+            'coils': [],
+            'disinput': [],
+            'inputreg': [],
+            'holdreg': []
+        }
+        
+        for attr in attributes:
+            if 'modbus_addr' not in attr or 'reg_len' not in attr:
+                continue
+            
+            modbus_addr = attr['modbus_addr']
+            reg_len = attr['reg_len']
+            
+            # 根据Modbus地址范围确定内存类型
+            # 00001-09999: 线圈
+            if 1 <= modbus_addr <= 9999:
+                for i in range(reg_len):
+                    addresses_map['coils'].append(modbus_addr + i)
+            
+            # 10001-19999: 离散输入
+            elif 10001 <= modbus_addr <= 19999:
+                for i in range(reg_len):
+                    addresses_map['disinput'].append(modbus_addr + i)
+            
+            # 30001-39999: 输入寄存器
+            elif 30001 <= modbus_addr <= 39999:
+                for i in range(reg_len):
+                    addresses_map['inputreg'].append(modbus_addr + i)
+            
+            # 40001-49999: 保持寄存器
+            elif 40001 <= modbus_addr <= 49999:
+                for i in range(reg_len):
+                    addresses_map['holdreg'].append(modbus_addr + i)
+        
+        # 创建地址映射
+        memory_config = {
+            'coils': 0, 'disinput': 0, 'holdreg': 0, 'inputreg': 0,
+            'coils_map': {}, 'disinput_map': {}, 'holdreg_map': {}, 'inputreg_map': {}
+        }
+        
+        for mem_type in ['coils', 'disinput', 'inputreg', 'holdreg']:
+            addresses = addresses_map[mem_type]
+            
+            if addresses:
+                # 去重并排序
+                addresses = sorted(list(set(addresses)))
+                memory_config[f'{mem_type}_map']['addresses'] = addresses
+                memory_config[f'{mem_type}_map']['count'] = len(addresses)
+                
+                # 创建地址映射：索引 -> Modbus地址
+                # 反向映射：Modbus地址 -> 索引
+                memory_config[f'{mem_type}_map']['address_map'] = {i: addr for i, addr in enumerate(addresses)}
+                memory_config[f'{mem_type}_map']['reverse_map'] = {addr: i for i, addr in enumerate(addresses)}
+                
+                # 更新count
+                memory_config[mem_type] = len(addresses)
+            else:
+                # 没有该类型的寄存器
+                memory_config[mem_type] = 0
+                memory_config[f'{mem_type}_map'] = {
+                    'addresses': [],
+                    'count': 0,
+                    'address_map': {},
+                    'reverse_map': {}
+                }
+        
+        return memory_config
+    
+    @staticmethod
+    def import_from_xml(filepath):
+        """
+        从XML文件导入设备配置
+        :param filepath: XML文件路径
+        :return: 配置字典，包含设备基础信息和内存配置
+        """
+        try:
+            tree = ET.parse(filepath)
+            root = tree.getroot()
+            
+            config = {
+                'device_info': {},
+                'memory_config': {},
+                'attributes': []
+            }
+            
+            # 解析文件头
+            header = root.find('NIICAFileHeader')
+            if header is not None:
+                version = header.find('version')
+                if version is not None:
+                    config['device_info']['version'] = version.text
+
+                revison = header.find('revison')
+                if revison is not None:
+                    config['device_info']['revison'] = revison.text
+
+                creator = header.find('Creator')
+                if creator is not None:
+                    config['device_info']['creator'] = creator.text
+            
+            # 解析属性
+            type_desc = root.find('NIICADEVICETypeDescription')
+            if type_desc is not None:
+                for attr in type_desc.findall('NIICAAttribute'):
+                    attr_info = {}
+                    
+                    attr_id = attr.find('AttrID')
+                    if attr_id is not None:
+                        attr_info['attr_id'] = attr_id.text
+                    
+                    tag = attr.find('TAG')
+                    if tag is not None:
+                        attr_info['tag'] = tag.text
+                    
+                    description = attr.find('AttrDescription')
+                    if description is not None:
+                        attr_info['description'] = description.text
+                    
+                    datatype = attr.find('DATATYPE')
+                    if datatype is not None:
+                        attr_info['datatype'] = datatype.text
+                    
+                    unit = attr.find('UNIT')
+                    if unit is not None:
+                        attr_info['unit'] = unit.text
+                    
+                    access = attr.find('ACCESS')
+                    if access is not None:
+                        attr_info['access'] = access.text
+                    
+                    modbus_addr = attr.find('MODBUS_ADDR')
+                    if modbus_addr is not None:
+                        addr = int(modbus_addr.text)
+                        attr_info['modbus_addr'] = addr
+                    
+                    reg_len = attr.find('REG_LEN')
+                    if reg_len is not None:
+                        length = int(reg_len.text)
+                        attr_info['reg_len'] = length
+                    
+                    set_info_name = attr.find('SetInfoName')
+                    if set_info_name is not None:
+                        attr_info['set_info_name'] = set_info_name.text
+                    
+                    data = attr.find('DATA')
+                    if data is not None:
+                        attr_info['data'] = data.text
+                    
+                    # 解析枚举定义
+                    enum_def = attr.find('EnumDefinitions')
+                    if enum_def is not None:
+                        enum_dict = {}
+                        for item in enum_def.findall('Item'):
+                            idx = item.get('index')
+                            if idx is not None:
+                                enum_dict[int(idx)] = item.text
+                        attr_info['enum_definitions'] = enum_dict
+                    
+                    # 解析位定义（UINT16-BIT类型使用）
+                    bit_def = attr.find('BitDefinitions')
+                    if bit_def is not None:
+                        bit_dict = {}
+                        for item in bit_def.findall('Item'):
+                            idx = item.get('index')
+                            if idx is not None:
+                                bit_dict[int(idx)] = item.text
+                        attr_info['bit_definitions'] = bit_dict
+                    
+                    config['attributes'].append(attr_info)
+                    
+                    # 提取关键设备信息
+                    if 'tag' in attr_info:
+                        tag_name = attr_info['tag']
+                        if tag_name == 'DEVICE_NAME' and attr_info.get('data'):
+                            config['device_info']['device_name'] = attr_info['data']
+                        elif tag_name == 'DEVICE_TYPE_NAME':
+                            config['device_info']['device_type_name'] = attr_info.get('data', 'Unknown')
+                        elif tag_name == 'DEVICE_TYPE_ID':
+                            config['device_info']['device_type_id'] = attr_info.get('data', '')
+            
+            # 根据属性计算内存配置
+            config['memory_config'] = CDHCPModbusServer._calculate_memory_config_from_attributes(config['attributes'])
+
+            return config
+
+        except Exception as e:
+            # 解析失败（文件损坏/字段非法）必须记日志，否则用户只知道"导入没反应"
+            logger.error(f"导入XML配置失败({filepath}): {e}")
+            return None
+    
+    def apply_xml_config(self, config):
+        """
+        应用XML配置到设备
+        :param config: 从XML导入的配置
+        :return: 是否成功
+        """
+        try:
+            if not config or 'attributes' not in config:
+                return False
+
+            with self.conn_lock:
+                # 获取第一个连接的内存（如果没有连接，不应用）
+                if not self.connections:
+                    return False
+                
+                conn = next(iter(self.connections.values()))
+                mem = conn.mem
+                
+                # 第一步：计算需要的内存大小并扩展
+                max_inputreg_addr = 0
+                max_holdreg_addr = 0
+                max_coils_addr = 0
+                max_disinput_addr = 0
+                
+                for attr in config['attributes']:
+                    if 'modbus_addr' not in attr or 'reg_len' not in attr:
+                        continue
+                    
+                    modbus_addr = attr['modbus_addr']
+                    reg_len = attr['reg_len']
+                    last_addr = modbus_addr + reg_len - 1
+                    
+                    # 根据地址范围确定内存类型
+                    if 1 <= modbus_addr <= 9999:  # 线圈
+                        if last_addr > max_coils_addr:
+                            max_coils_addr = last_addr
+                    elif 10001 <= modbus_addr <= 19999:  # 离散输入
+                        if last_addr > max_disinput_addr:
+                            max_disinput_addr = last_addr
+                    elif 30001 <= modbus_addr <= 39999:  # 输入寄存器
+                        if last_addr > max_inputreg_addr:
+                            max_inputreg_addr = last_addr
+                    elif 40001 <= modbus_addr <= 49999:  # 保持寄存器
+                        if last_addr > max_holdreg_addr:
+                            max_holdreg_addr = last_addr
+                
+                # 计算所需的字节数
+                needed_inputreg_bytes = (max_inputreg_addr - 30001 + 1) * 2 if max_inputreg_addr >= 30001 else 0
+                needed_holdreg_bytes = (max_holdreg_addr - 40001 + 1) * 2 if max_holdreg_addr >= 40001 else 0
+                needed_coils_bytes = max_coils_addr if max_coils_addr > 0 else 0
+                needed_disinput_bytes = max_disinput_addr if max_disinput_addr > 0 else 0
+                
+                # 扩展内存（如果需要）
+                # 寄存器扩展区用与初始化一致的大端136（字节模式 0x00,0x88）填充；
+                # 原来按字节填136，扩展区寄存器值会变成 0x8888=34952
+                init_reg_pattern = struct.pack('>H', 136)
+                if 'inputreg' in mem and needed_inputreg_bytes > len(mem['inputreg']):
+                    new_size = needed_inputreg_bytes
+                    old_size = len(mem['inputreg'])
+                    mem['inputreg'].extend(init_reg_pattern * ((new_size - old_size) // 2))
+
+                if 'holdreg' in mem and needed_holdreg_bytes > len(mem['holdreg']):
+                    new_size = needed_holdreg_bytes
+                    old_size = len(mem['holdreg'])
+                    mem['holdreg'].extend(init_reg_pattern * ((new_size - old_size) // 2))
+
+                if 'coils' in mem and needed_coils_bytes > len(mem['coils']):
+                    new_size = needed_coils_bytes
+                    old_size = len(mem['coils'])
+                    mem['coils'].extend([1] * (new_size - old_size))
+
+                if 'disinput' in mem and needed_disinput_bytes > len(mem['disinput']):
+                    new_size = needed_disinput_bytes
+                    old_size = len(mem['disinput'])
+                    mem['disinput'].extend([1] * (new_size - old_size))
+                
+                # 第二步：应用每个属性的配置
+                for attr in config['attributes']:
+                    if 'modbus_addr' not in attr or 'data' not in attr:
+                        continue
+                    
+                    modbus_addr = attr['modbus_addr']
+                    data = attr['data']
+                    
+                    if not data:
+                        continue
+                    
+                    # 根据地址范围确定内存区域
+                    # （边界与上面第一遍扩容量扫描保持一致：30001-39999 / 40001-49999，
+                    #  原来这里写的是 30000/40000 起，addr=40000 会算出负偏移 -2，
+                    #  对空切片赋值等价于在数组末尾插入字节，内存整体错位）
+                    if 30001 <= modbus_addr <= 39999:  # 输入寄存器
+                        if 'inputreg' not in mem:
+                            continue
+                        addr = (modbus_addr - 30001) * 2
+                        # 内存已经在上面扩展，不再需要检查大小
+                        # 如果是FLOAT32，需要特殊处理
+                        if attr.get('datatype') == 'FLOAT32':
+                            try:
+                                float_val = float(data)
+                                packed = struct.pack('>f', float_val)
+                            except (ValueError, struct.error) as e:
+                                # 单项失败跳过该项，不让整个 apply 半途而废
+                                logger.error(f"应用XML属性失败(输入寄存器{modbus_addr}, FLOAT32, data={data!r}): {e}，已跳过该项")
+                                continue
+                            if addr + len(packed) <= len(mem['inputreg']):
+                                mem['inputreg'][addr:addr + len(packed)] = packed
+                        elif attr.get('datatype') == 'STRING':
+                            # 非ASCII字符按替换处理，避免单个属性抛异常中断整个 apply
+                            encoded = data.encode('ascii', errors='replace')[:attr['reg_len'] * 2]
+                            if addr + len(encoded) <= len(mem['inputreg']):
+                                mem['inputreg'][addr:addr + len(encoded)] = encoded
+                        else:
+                            try:
+                                int_val = int(data)
+                                packed = struct.pack('>H', int_val)
+                                if addr + len(packed) <= len(mem['inputreg']):
+                                    mem['inputreg'][addr:addr + len(packed)] = packed
+                            except:
+                                pass
+
+                    elif 40001 <= modbus_addr <= 49999:  # 保持寄存器
+                        if 'holdreg' not in mem:
+                            continue
+                        addr = (modbus_addr - 40001) * 2
+                        # 内存已经在上面扩展，不再需要检查大小
+                        if attr.get('datatype') == 'FLOAT32':
+                            try:
+                                float_val = float(data)
+                                packed = struct.pack('>f', float_val)
+                            except (ValueError, struct.error) as e:
+                                # 单项失败跳过该项，不让整个 apply 半途而废
+                                logger.error(f"应用XML属性失败(保持寄存器{modbus_addr}, FLOAT32, data={data!r}): {e}，已跳过该项")
+                                continue
+                            if addr + len(packed) <= len(mem['holdreg']):
+                                mem['holdreg'][addr:addr + len(packed)] = packed
+                        elif attr.get('datatype') == 'STRING':
+                            # 非ASCII字符按替换处理，避免单个属性抛异常中断整个 apply
+                            encoded = data.encode('ascii', errors='replace')[:attr['reg_len'] * 2]
+                            if addr + len(encoded) <= len(mem['holdreg']):
+                                mem['holdreg'][addr:addr + len(encoded)] = encoded
+                        else:
+                            try:
+                                int_val = int(data)
+                                packed = struct.pack('>H', int_val)
+                                if addr + len(packed) <= len(mem['holdreg']):
+                                    mem['holdreg'][addr:addr + len(packed)] = packed
+                            except:
+                                pass
+
+            return True
+
+        except Exception as e:
+            # 不能静默失败：apply 中途出错（含第一步已扩容的不一致状态）要留痕
+            logger.error(f"应用XML配置失败: {e}")
+            return False
+
+
+def list_network_interfaces():
+    """通过系统命令获取网络接口名称（不获取IP）"""
+    import platform
+    from core import syscmd
+    import re
+
+    system = platform.system()
+    interfaces = []
+
+    # 首先尝试从ipconfig获取可读的适配器名称（Windows）
+    if system == "Windows":
+        try:
+            result = syscmd.run(['ipconfig', '/all'], capture_output=True, text=True, encoding='gbk', errors='ignore')
+            output = result.stdout
+
+            # 改进的正则表达式：匹配"以太网适配器"或"无线适配器"后面跟着名称，直到冒号
+            # 例如："以太网适配器 SNetB+INetB:"
+            adapter_pattern = re.compile(r'(以太网适配器|无线适配器|Ethernet adapter|Wireless adapter)\s+([^\r\n:]+)', re.IGNORECASE)
+            adapter_matches = adapter_pattern.findall(output)
+
+            friendly_names = []
+            for adapter_type, name in adapter_matches:
+                # 清理名称
+                name = name.strip()
+                name = name.strip('"\'')
+
+                if name:  # 确保名称不为空
+                    friendly_names.append(name)
+
+            if friendly_names:
+                interfaces = friendly_names
+                return interfaces
+
+        except Exception as e:
+            pass
+
+    # 如果Windows的ipconfig失败或非Windows系统，使用scapy
+    try:
+        scapy_interfaces = get_if_list()
+        if scapy_interfaces:
+            return scapy_interfaces
+
+    except Exception as e:
+        pass
+
+    # 如果都失败了，返回空列表
+    return []
+
+
+if __name__ == "__main__":
+    # 测试代码
+    import sys
+    
+    print("DHCP ModbusTCP从站测试程序")
+    print("="*50)
+    
+    # 列出可用接口
+    interfaces = list_network_interfaces()
+    
+    if not interfaces:
+        print("未找到可用网络接口")
+        sys.exit(1)
+        
+    # 选择接口
+    iface_index = input(f"\n请选择网络接口编号 (0-{len(interfaces)-1}): ")
+    try:
+        selected_interface = interfaces[int(iface_index)]
+    except:
+        print("无效的选择")
+        sys.exit(1)
+        
+    # 生成MAC地址（可选）
+    use_custom_mac = input("是否使用自定义MAC地址? (y/n): ").lower()
+    if use_custom_mac == 'y':
+        mac_input = input("请输入MAC地址 (格式: 00:11:22:33:44:55): ")
+        mac_address = mac_input
+    else:
+        mac_address = None
+    
+    # 设置设备名称
+    use_custom_name = input("是否设置设备名称? (y/n): ").lower()
+    device_name = None
+    if use_custom_name == 'y':
+        name_input = input("请输入设备名称（ASCII码，最长16字节）: ")
+        if name_input.strip():
+            if not name_input.isascii():
+                print("错误：设备名称必须为ASCII字符")
+                sys.exit(1)
+            if len(name_input) > 16:
+                print("错误：设备名称最长16字节")
+                sys.exit(1)
+            if not is_device_name_available(name_input):
+                print(f"错误：设备名称 '{name_input}' 已被使用")
+                sys.exit(1)
+            device_name = name_input
+            print(f"设备名称已设置: {device_name}")
+        
+    # 设置租约时间
+    lease_time_input = input("请输入DHCP租约时间（秒，默认86400）: ")
+    lease_time = int(lease_time_input) if lease_time_input else 86400
+    
+    # 设置端口
+    port_input = input("请输入Modbus端口（默认502）: ")
+    port = int(port_input) if port_input else 502
+    
+    print("\n正在启动DHCP ModbusTCP从站...")
+    print(f"接口: {selected_interface}")
+    print(f"MAC: {mac_address if mac_address else '自动生成'}")
+    print(f"设备名称: {device_name if device_name else '未设置'}")
+    print(f"租约时间: {lease_time}秒")
+    print(f"端口: {port}")
+    
+    # 创建并启动服务器
+    server = CDHCPModbusServer(selected_interface, mac_address, port, lease_time, device_name)
+    server.start()
+    
+    print("\n服务器已启动，输入 'help' 查看可用命令，输入 'quit' 退出")
+    
+    # 命令循环
+    while True:
+        cmd = input("\n> ").strip().lower()
+        
+        if cmd == 'quit' or cmd == 'exit':
+            server.stop()
+            break
+            
+        elif cmd == 'help':
+            print("可用命令:")
+            print("  status       - 显示状态")
+            print("  lease        - 设置租约时间")
+            print("  timeout      - 设置Modbus响应超时")
+            print("  sticky       - 设置粘包时间")
+            print("  test         - 进行异常测试")
+            print("  renew        - 手动续约IP")
+            print("  release      - 释放IP")
+            print("  list-names   - 列出所有已使用的设备名称")
+            print("  check-name   - 检查设备名称是否可用")
+            print("  export       - 导出设备信息为XML")
+            print("  import       - 从XML导入设备配置")
+            print("  help         - 显示帮助")
+            print("  quit         - 退出")
+            
+        elif cmd == 'status':
+            ip = server.get_ip()
+            mac = server.get_mac()
+            device_name = server.get_device_name()
+            print(f"状态:")
+            print(f"  IP: {ip if ip else '未获取'}")
+            print(f"  MAC: {mac}")
+            print(f"  设备名称: {device_name if device_name else '未设置'}")
+            print(f"  租约时间: {server.get_lease_time()}秒")
+            print(f"  Modbus服务器: {'运行中' if ip else '未运行'}")
+                
+        elif cmd == 'list-names':
+            print("已使用的设备名称:")
+            for name in list_device_names():
+                print(f"  - {name}")
+                
+        elif cmd == 'check-name':
+            name = input("请输入要检查的设备名称: ")
+            if is_device_name_available(name):
+                print(f"设备名称 '{name}' 可用")
+            else:
+                print(f"设备名称 '{name}' 已被使用")
+                
+        elif cmd == 'lease':
+            new_lease = input("请输入新的租约时间（秒）: ")
+            try:
+                server.set_lease_time(int(new_lease))
+                print("租约时间已更新")
+            except ValueError:
+                print("无效的数值")
+                
+        elif cmd == 'timeout':
+            if not server.get_modbus_server():
+                print("Modbus服务器未运行")
+                continue
+            timeout = input("请输入超时时间（秒）: ")
+            try:
+                server.set_timeout(float(timeout))
+                print("超时时间已更新")
+            except ValueError:
+                print("无效的数值")
+                
+        elif cmd == 'sticky':
+            if not server.get_modbus_server():
+                print("Modbus服务器未运行")
+                continue
+            sticky = input("请输入粘包时间（秒）: ")
+            try:
+                server.set_timesticky(float(sticky))
+                print("粘包时间已更新")
+            except ValueError:
+                print("无效的数值")
+                
+        elif cmd == 'renew':
+            print("正在手动续约...")
+            if server.dhcp_client.renew_lease():
+                print("续约成功")
+            else:
+                print("续约失败")
+                
+        elif cmd == 'release':
+            confirm = input("确定要释放IP吗? (y/n): ").lower()
+            if confirm == 'y':
+                server.dhcp_client.release_ip()
+                
+        elif cmd == 'test':
+            print("异常测试选项:")
+            print("  1. 模拟IP丢失（释放IP后不请求）")
+            print("  2. 模拟DHCP续约失败")
+            print("  3. 设置极短租约时间")
+            test_choice = input("请选择测试类型 (1-3): ")
+            
+            if test_choice == '1':
+                print("模拟IP丢失...")
+                server.dhcp_client.release_ip()
+                
+            elif test_choice == '2':
+                print("设置极短租约时间（1秒）...")
+                server.set_lease_time(1)
+                print("租约将很快过期，请观察续约行为")
+                
+            elif test_choice == '3':
+                print("设置极短租约时间（1秒）...")
+                server.set_lease_time(1)
+                
+        elif cmd == 'export':
+            filepath = input("请输入导出文件路径 (例如: device_info.xml): ")
+            if not filepath:
+                filepath = f"device_{server.device_name if server.device_name else 'unknown'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xml"
+            if server.export_to_xml(filepath):
+                print("导出成功")
+            else:
+                print("导出失败")
+                
+        elif cmd == 'import':
+            filepath = input("请输入XML文件路径: ")
+            if not filepath:
+                print("请提供有效的文件路径")
+                continue
+            import os
+            if not os.path.exists(filepath):
+                print(f"文件不存在: {filepath}")
+                continue
+            config = CDHCPModbusServer.import_from_xml(filepath)
+            if config:
+                apply = input("是否应用配置到设备? (y/n): ").lower()
+                if apply == 'y':
+                    if server.apply_xml_config(config):
+                        print("配置应用成功")
+                    else:
+                        print("配置应用失败")
+                        
+        else:
+            print("未知命令，输入 'help' 查看帮助")
+    
+    print("程序已退出")

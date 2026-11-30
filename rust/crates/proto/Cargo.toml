@@ -1,0 +1,12 @@
+[package]
+name = "proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CM941Sim protocol core: Modbus TCP + DHCP protocol models (pure codecs, no I/O)"
+
+[dependencies]
+dhcproto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,367 @@
+{
+  "schema": 1,
+  "saved_at": "2026-10-15 13:39:42",
+  "device_count": 5,
+  "devices": [
+    {
+      "device_id": "10.10.12.10:502",
+      "device_type": "静态IP",
+      "name": "Device-1",
+      "addr": "10.10.12.10",
+      "port": 502,
+      "interface": "以太网",
+      "lease_time": 86400,
+      "renew_mode": "protocol",
+      "response_delay": 0.01,
+      "subnet_mask": "255.255.255.0",
+      "memory_config": {
+        "coils": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "disinput": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "holdreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        },
+        "inputreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        }
+      },
+      "device_memory": {
+        "coils": "AQEBAQEBAQEBAQ==",
+        "disinput": "AQEBAQEBAQEBAQ==",
+        "holdreg": "AIgAiACIAIgAiACIAIgAiACIAIg=",
+        "inputreg": "AIgAiACIAIgAiACIAIgAiACIAIg="
+      },
+      "address_maps": {
+        "coils": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "disinput": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "holdreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "inputreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        }
+      }
+    },
+    {
+      "device_id": "10.10.12.10:503",
+      "device_type": "静态IP",
+      "name": "Device-2",
+      "addr": "10.10.12.10",
+      "port": 503,
+      "interface": "以太网",
+      "lease_time": 86400,
+      "renew_mode": "protocol",
+      "response_delay": 0.01,
+      "subnet_mask": "255.255.255.0",
+      "memory_config": {
+        "coils": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "disinput": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "holdreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        },
+        "inputreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        }
+      },
+      "device_memory": {
+        "coils": "AQEBAQEBAQEBAQ==",
+        "disinput": "AQEBAQEBAQEBAQ==",
+        "holdreg": "AIgAiACIAIgAiACIAIgAiACIAIg=",
+        "inputreg": "AIgAiACIAIgAiACIAIgAiACIAIg="
+      },
+      "address_maps": {
+        "coils": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "disinput": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "holdreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "inputreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        }
+      }
+    },
+    {
+      "device_id": "10.10.12.10:504",
+      "device_type": "静态IP",
+      "name": "Device-3",
+      "addr": "10.10.12.10",
+      "port": 504,
+      "interface": "以太网",
+      "lease_time": 86400,
+      "renew_mode": "protocol",
+      "response_delay": 0.01,
+      "subnet_mask": "255.255.255.0",
+      "memory_config": {
+        "coils": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "disinput": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "holdreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        },
+        "inputreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        }
+      },
+      "device_memory": {
+        "coils": "AQEBAQEBAQEBAQ==",
+        "disinput": "AQEBAQEBAQEBAQ==",
+        "holdreg": "AIgAiACIAIgAiACIAIgAiACIAIg=",
+        "inputreg": "AIgAiACIAIgAiACIAIgAiACIAIg="
+      },
+      "address_maps": {
+        "coils": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "disinput": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "holdreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "inputreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        }
+      }
+    },
+    {
+      "device_id": "10.10.12.10:505",
+      "device_type": "静态IP",
+      "name": "Device-4",
+      "addr": "10.10.12.10",
+      "port": 505,
+      "interface": "以太网",
+      "lease_time": 86400,
+      "renew_mode": "protocol",
+      "response_delay": 0.01,
+      "subnet_mask": "255.255.255.0",
+      "memory_config": {
+        "coils": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "disinput": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "holdreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        },
+        "inputreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        }
+      },
+      "device_memory": {
+        "coils": "AQEBAQEBAQEBAQ==",
+        "disinput": "AQEBAQEBAQEBAQ==",
+        "holdreg": "AIgAiACIAIgAiACIAIgAiACIAIg=",
+        "inputreg": "AIgAiACIAIgAiACIAIgAiACIAIg="
+      },
+      "address_maps": {
+        "coils": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "disinput": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "holdreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "inputreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        }
+      }
+    },
+    {
+      "device_id": "10.10.12.10:506",
+      "device_type": "静态IP",
+      "name": "Device-5",
+      "addr": "10.10.12.10",
+      "port": 506,
+      "interface": "以太网",
+      "lease_time": 86400,
+      "renew_mode": "protocol",
+      "response_delay": 0.01,
+      "subnet_mask": "255.255.255.0",
+      "memory_config": {
+        "coils": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "disinput": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 1,
+          "flip_time": 1000
+        },
+        "holdreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        },
+        "inputreg": {
+          "count": 10,
+          "mode": "fixed",
+          "value": 136,
+          "min": 0,
+          "max": 65535,
+          "step": 100,
+          "increment": 1
+        }
+      },
+      "device_memory": {
+        "coils": "AQEBAQEBAQEBAQ==",
+        "disinput": "AQEBAQEBAQEBAQ==",
+        "holdreg": "AIgAiACIAIgAiACIAIgAiACIAIg=",
+        "inputreg": "AIgAiACIAIgAiACIAIgAiACIAIg="
+      },
+      "address_maps": {
+        "coils": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "disinput": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "holdreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        },
+        "inputreg": {
+          "addresses": [],
+          "address_map": {},
+          "reverse_map": {}
+        }
+      }
+    }
+  ]
+}

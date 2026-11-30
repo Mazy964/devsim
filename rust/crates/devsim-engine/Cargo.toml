@@ -1,0 +1,31 @@
+[package]
+name = "devsim-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "devsim engine: pcap capture + smoltcp stack + device scheduler (Rust rewrite of the Python simulator)"
+
+[[bin]]
+name = "devsim"
+path = "src/main.rs"
+
+[dependencies]
+proto = { path = "../proto" }
+pcap = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+smoltcp.workspace = true
+dhcproto.workspace = true
+axum.workspace = true
+windows-sys = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "macros"] }
+
+[features]
+native = ["dep:pcap", "dep:windows-sys"]
+
+[dev-dependencies]
+log = "0.4"
+env_logger = "0.11"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

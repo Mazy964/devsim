@@ -1,0 +1,9 @@
+# ---- 运行依赖（源码方式运行 GUI 必需）----
+scapy>=2.5.0
+
+# ---- 打包依赖（python build_release.py 需要）----
+pyinstaller>=6.0
+pillow>=9.0            # 仅用于把 图标.jpg 转成 exe 图标（打包时用，不进发布包）
+
+# ---- 文档生成（convert_markdown_to_html.py 用，运行程序不需要）----
+markdown>=3.4.0

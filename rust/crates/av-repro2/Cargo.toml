@@ -1,0 +1,13 @@
+[package]
+name = "av-repro2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "t10: pure tokio multi-thread runtime vs plain Arc<Mutex> state (no engine, no pcap)"
+
+[dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "macros"] }
+
+[[bin]]
+name = "mt_plain"
+path = "src/mt_plain.rs"

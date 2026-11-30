@@ -1,0 +1,136 @@
+# devsim
+
+**devsim** is a DHCP + Modbus TCP **slave (device) simulator** for lab test benches: you point it at a NIC,
+it brings up `N` virtual devices that speak real DHCP (DORA / INIT-REBOOT) and serve Modbus TCP on port 502,
+answers ARP for every lease it hands out, and exposes an HTTP control/observation API.
+
+It was built to drive a gateway/PLC under test — the box under test is the **DHCP server + Modbus TCP master**,
+devsim is the **field of devices** behind it.
+
+- **Rust engine (`rust/`) — primary implementation.** One process, one pcap TX/RX thread, `smoltcp` per device.
+  Tested up to **1024 devices**; 252 devices is a typical bench load.
+- **Python implementation (`source/`) — kept as a historical record.** It is the original GUI/headless simulator
+  this Rust engine replaces. It still builds and runs, but it is not the supported path any more.
+
+> This repository is the cleaned-up continuation of an internal simulator originally named `CM941Sim`
+> (CM941 gateway test bench). It is now published as **devsim**. Python sources still mention the original
+> project paths and product names — they are kept verbatim as reference material.
+
+## What it does
+
+| Capability | Notes |
+|---|---|
+| DHCP server + client emulation | per-device DORA, INIT-REBOOT, RELEASE; leases persisted in `runstate/rust_leases.json` |
+| Modbus TCP slaves on :502 | one `smoltcp` stack per device (FC3/6/16, register bank in memory) |
+| ARP responder | answers for **every** IP it has ever leased (including grace/expired leases) |
+| Scale + pacing | `--devices N`, `--rate 台/s` admission pacing (20/s default, 150/s for the 1024-device profile) |
+| Dual-gateway / dual-ACK | two DHCP servers may ACK the same device; each lease set is tracked separately (`--no-dual-lease`, `--dual-delay-ms`) |
+| MAC override | `--mac-override <id|DeviceNNNN>:<MAC>` for board-swap / same-name-takeover tests |
+| HTTP API | `GET /status`, `POST /rpc` (device start/stop, memory read/write, shutdown) |
+| Observability | `runstate/heartbeat.log` (200 ms heartbeat, `STALLED` marker), one-shot `ALL READY … elapsed=Ns` line |
+| pcap capture | optional receive-side capture with BPF filtering / sharding |
+
+## Quick start (Rust engine)
+
+Requirements: Windows 10/11 + Rust toolchain; for native (real-NIC) mode you also need **Npcap** (WinPcap-compatible
+mode) and the Npcap SDK for linking. Pure `sim` mode needs no packet driver at all.
+
+~~~bash
+# build the engine (native = real NIC via pcap; omit --features native for the loopback sim mode)
+cargo build -p devsim-engine --features native --release
+
+# 1) offline/self-test mode: fake DHCP server, in-memory loop, no NIC
+target/release/devsim serve
+
+# 2) real-NIC mode: 252 devices on the given adapter
+target/release/devsim serve --native --nic "Intel(R) Ethernet Controller I226-LM" \
+    --mac 58-47-CA-7D-43-68 --devices 252 --rate 150
+~~~
+
+Then poll readiness (see below) and only afterwards power on / reset the device under test.
+
+### Readiness
+
+~~~bash
+curl -s http://127.0.0.1:8788/status
+# {"running":false,"device_count":252,"devices":[{"device_id":1,"status":"running"}, …]}
+~~~
+
+Device status is one of `stopped` / `provisioning` / `running`; a device flips to `running` when it got its lease.
+So: **ready = every device is `running`**.
+
+⚠ Do **not** use the top-level `running` field as a readiness flag — it only reflects an explicit
+`devices.start_all` bookkeeping flag and stays `false` in native serve mode while all devices are up.
+
+## HTTP API
+
+| Method | Endpoint | Body / params | Purpose |
+|---|---|---|---|
+| GET | `/status` | — | `{running, device_count, devices:[{device_id,status}]}` |
+| POST | `/rpc` | `{"method":"devices.start","params":{"device_id":5}}` | start one device |
+| POST | `/rpc` | `{"method":"devices.stop","params":{"device_id":5}}` | stop one device |
+| POST | `/rpc` | `{"method":"devices.start_all"}` / `{"method":"devices.stop_all"}` | bulk start/stop (**stop_all only stops devices**) |
+| POST | `/rpc` | `{"method":"system.shutdown"}` | graceful process exit (RELEASE + flush pcap) |
+| POST | `/rpc` | `{"method":"memory.read","params":{"device_id":5,"start":0,"count":4}}` | read holding registers |
+| POST | `/rpc` | `{"method":"memory.write","params":{"device_id":5,"start":0,"values":[1,2]}}` | write holding registers |
+
+## CLI
+
+~~~text
+devsim serve                      # sim mode: fake DHCP server, in-memory stack
+devsim serve --native --nic <name> --mac <MAC> [options]
+
+  --port N              HTTP API port (default 8788)
+  --devices N           number of virtual devices (default 50)
+  --rate N              DHCP admission pacing, devices/second (default 20)
+  --mac-override ID:MAC comma-separated; ID is 1-based or DeviceNNNN
+  --no-dual-lease       single-lease semantics (default: dual-ACK aware)
+  --dual-delay-ms N     delay for the second ACK
+  --no-api              run without the HTTP API (3 threads total)
+~~~
+
+## Repository layout
+
+~~~text
+rust/
+  Cargo.toml               workspace
+  crates/devsim-engine/    engine binary (binary name: devsim)
+  crates/proto/            DHCP/Modbus packet types
+  crates/spike-pcap-device/  pcap device spike
+  crates/dora-cli/         DORA walk-through helper
+  crates/av-repro*/        access-violation reproducers (kept for the concurrency constraints below)
+  docs/                    design notes, spiked investigations, acceptance baselines
+  scripts/                 helper launch scripts (PowerShell)
+source/                    Python implementation (historical record)
+  src/                     core/DHCP/Modbus + Tk GUI
+  scripts/                 build/packaging helpers (Nuitka)
+  docs/                    original manual / design notes
+~~~
+
+## Architecture constraints (read before changing the data path)
+
+1. **pcap is single-threaded.** RX, TX and stack polling all happen on the engine tick thread; touching a pcap
+   handle from another thread crashes (WSA/access violation reproduced in `av-repro*`).
+2. **tokio must be `current_thread`.** `wpcap.dll` + a multi-thread runtime crashes the process.
+3. **Never build into the same `target*` dir while an engine built from it is running** — Windows locks the exe
+   and the linker/`cargo` may kill the running process. Use a separate `--target-dir` during live rounds.
+4. **Virtual subnet must not collide with the host.** Devices live on a virtual /24 that the OS must not own
+   (otherwise the host stack answers instead of devsim).
+
+## Tests
+
+~~~bash
+cargo test                       # unit tests (proto codecs, registry, RPC contract, memory bank)
+cargo run -p devsim-engine --example selftest   # sim-mode end-to-end self test
+~~~
+
+## Python implementation (historical)
+
+`source/` is the original Python simulator (Tk GUI + headless runner). It is retained for reference: the DHW/Modbus
+protocol details, the device store format and the delay-pool behaviour were the baseline the Rust engine was
+validated against. Running it requires its own virtualenv with `scapy`; see `source/README.md`.
+
+## License
+
+MIT (see `Cargo.toml` workspace metadata). Note: this is **lab equipment** — it answers DHCP/ARP for a virtual
+subnet it is told to own. Do not run it on a network you do not control.

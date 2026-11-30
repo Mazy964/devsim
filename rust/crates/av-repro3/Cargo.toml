@@ -1,0 +1,21 @@
+[package]
+name = "av-repro3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "t10: multi-thread tokio + pcap linked (no engine lib) - isolates wpcap.dll import"
+
+[dependencies]
+pcap.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "rt", "time", "net", "macros"] }
+
+[[bin]]
+name = "mt_pcap"
+path = "src/mt_pcap.rs"
+[[bin]]
+name = "ct_pcap"
+path = "src/ct_pcap.rs"
+
+[[bin]]
+name = "mt_pcap_after"
+path = "src/mt_pcap_after.rs"

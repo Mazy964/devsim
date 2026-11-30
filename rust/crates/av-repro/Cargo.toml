@@ -1,0 +1,26 @@
+[package]
+name = "av-repro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "t10: minimal AV repro - tokio runtime vs engine registry coexistence"
+
+[dependencies]
+devsim-engine = { path = "../devsim-engine" }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "macros"] }
+
+[[bin]]
+name = "tokio_only"
+path = "src/tokio_only.rs"
+
+[[bin]]
+name = "registry_only"
+path = "src/registry_only.rs"
+
+[[bin]]
+name = "both"
+path = "src/both.rs"
+
+[[bin]]
+name = "both_ct"
+path = "src/both_ct.rs"

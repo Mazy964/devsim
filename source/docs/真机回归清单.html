@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>真机回归清单</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            line-height: 1.8;
+            color: #333;
+            background-color: #f9f9f9;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        h1, h2, h3, h4 {
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #2980b9;
+            text-align: center;
+            border-bottom: 3px solid #2980b9;
+        }
+
+        h2 {
+            font-size: 1.8em;
+        }
+
+        h3 {
+            font-size: 1.4em;
+            border-bottom: 1px solid #bdc3c7;
+        }
+
+        p {
+            margin: 15px 0;
+            text-indent: 2em;
+        }
+
+        ul, ol {
+            margin: 15px 0 15px 30px;
+        }
+
+        li {
+            margin: 5px 0;
+        }
+
+        /* 目录样式 */
+        .toc-container {
+            background-color: #ecf0f1;
+            border-left: 5px solid #3498db;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .toc-container h2 {
+            color: #2c3e50;
+            font-size: 1.5em;
+            border-bottom: none;
+            margin-top: 0;
+        }
+
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+
+        .toc li {
+            margin: 8px 0;
+            padding-left: 10px;
+        }
+
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .toc a:hover {
+            color: #e74c3c;
+            text-decoration: underline;
+        }
+
+        .toc ul ul {
+            padding-left: 25px;
+        }
+
+        /* 代码块样式 */
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "Courier New", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+
+        /* 表格样式 */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        th, td {
+            border: 1px solid #bdc3c7;
+            padding: 12px;
+            text-align: left;
+            text-indent: 0;
+        }
+
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+
+        tr:nth-child(even) {
+            background-color: #ecf0f1;
+        }
+
+        tr:hover {
+            background-color: #d5dbdb;
+        }
+
+        /* 强调样式 */
+        strong {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        em {
+            font-style: italic;
+            color: #8e44ad;
+        }
+
+        /* 锚点偏移，防止被导航栏遮挡 */
+        [id] {
+            scroll-margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>真机回归清单</h1>
+
+        <!-- 目录 -->
+        
+
+        <!-- 主要内容 -->
+        <div class="content">
+            <h1 id="cm941sim-v1022"><a class="toclink" href="#cm941sim-v1022">CM941Sim 真机回归清单（v1.0.22）</a></h1>
+<blockquote>
+<p><strong>定位</strong>：离线回归（<code>python tests\test_optimizations.py</code>，297 项）覆盖不到的部分 —— 需要<strong>真网卡 + 管理员 + 真对端</strong>的那些。<br />
+<strong>开工第一步</strong>：<code>python scripts\check_test_env.py --iface 以太网</code><br />
+本文只管"怎么测、看什么、什么算通过"。离线那 297 项为什么这么测，见 <code>源码优化说明.md</code>。</p>
+</blockquote>
+<hr />
+<h2 id="0"><a class="toclink" href="#0">0. 一页速览</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+<th>前置</th>
+<th>预计耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1</td>
+<td>DHCP 千台取址（1024/1024）</td>
+<td>隔离网 + DHCP 服务器</td>
+<td>3~5 min（取址 18~167 s）</td>
+</tr>
+<tr>
+<td>R2</td>
+<td>静态 + DHCP 混合收发</td>
+<td>隔离网 + 主站</td>
+<td>10~20 min</td>
+</tr>
+<tr>
+<td>R3</td>
+<td>XML 导入导出往返</td>
+<td>无（可离线）</td>
+<td>5 min</td>
+</tr>
+<tr>
+<td>R4</td>
+<td>FC16 严格主站联调</td>
+<td>主站（能批量写）</td>
+<td>10 min</td>
+</tr>
+<tr>
+<td>R5</td>
+<td>DHCP 事务串行化（短租约并发）</td>
+<td>隔离网 + DHCP（租约可调）</td>
+<td>20~30 min</td>
+</tr>
+<tr>
+<td>R6</td>
+<td><strong>创建 30 个设备后对话框关闭不再崩溃</strong>（v1.0.10 修复项）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>3 min（可自动化）</td>
+</tr>
+<tr>
+<td>R7</td>
+<td><strong>批量创建过程中不出现黑窗口闪烁</strong>（v1.0.11 修复项）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>3 min（肉眼，可与 R6 合并）</td>
+</tr>
+<tr>
+<td>R8</td>
+<td><strong>创建完成后设备列表立刻有行</strong>（v1.0.12 修复项）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>1 min（可与 R6 合并）</td>
+</tr>
+<tr>
+<td>R9</td>
+<td><strong>三种创建模式都能一键自检</strong>（v1.0.13 新增入口）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>2 min（模式1/3 各约 1 s，模式2 约 30 s）</td>
+</tr>
+<tr>
+<td>R10</td>
+<td><strong>分步链路：创建→启动→真连→停止</strong>（v1.0.14 新增入口）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>3 min（每模式 10 台）</td>
+</tr>
+<tr>
+<td>R11</td>
+<td><strong>保存→退出→恢复→启动（自动补回网卡 IP）</strong>（v1.0.16 新增入口）</td>
+<td>管理员 + <code>以太网</code></td>
+<td>2 min（两个进程接力）</td>
+</tr>
+<tr>
+<td>R12</td>
+<td><strong>响应延迟越界必须被拒</strong>（创建入口 + 修改入口）</td>
+<td>无（离线脚本）</td>
+<td>1 min</td>
+</tr>
+<tr>
+<td>R13</td>
+<td><strong>HTTP 分块编码（含负数块长）</strong></td>
+<td>无（离线脚本）</td>
+<td>1 min</td>
+</tr>
+<tr>
+<td>R14</td>
+<td><strong>DHCP 真机链路：真租约 → 真连 → 带连接导出 → 粘包合并 → RST 清理</strong></td>
+<td>管理员 + <code>以太网</code> + 被测网关在线</td>
+<td>3 min</td>
+</tr>
+<tr>
+<td>R15</td>
+<td><strong>抓包回放：请求必须得到响应、无幻影 ACK/过期 SYN-ACK</strong></td>
+<td>无（离线脚本 + pcap）</td>
+<td>1 min</td>
+</tr>
+<tr>
+<td>R16</td>
+<td><strong>吞吐：嗅探器分片 + 处理线程池（突发不再排队）</strong>（v1.0.19 修复项）</td>
+<td>无（离线基准）/ 可选真机突发</td>
+<td>1~5 min</td>
+</tr>
+<tr>
+<td>R17</td>
+<td><strong>长尾/握手：SYN 优先 + 嗅探超时 + 自适应分片</strong>（v1.0.20 修复项）</td>
+<td>无（离线基准）/ 可选真机突发</td>
+<td>1~5 min</td>
+</tr>
+<tr>
+<td>R18</td>
+<td><strong>握手时延 vs 网关窗口（20ms~1s）</strong>（v1.0.21 修复项）</td>
+<td>管理员 + 以太网 + 网关在线</td>
+<td>3 min</td>
+</tr>
+<tr>
+<td>R19</td>
+<td><strong>延时响应改单线程调度器（长尾大头）</strong>（v1.0.22 修复项）</td>
+<td>无（离线基准）/ 可选真机突发</td>
+<td>1~3 min</td>
+</tr>
+<tr>
+<td>R20</td>
+<td><strong>XML 非连续地址映射（DHCP 链路 P0）</strong>（v1.0.23 修复项）</td>
+<td>无（离线探针）/ 建议真机一轮</td>
+<td>1 min（离线）+ 3 min（真机）</td>
+</tr>
+<tr>
+<td>—</td>
+<td>粘包窗口（timesticky）专项抓包</td>
+<td>—</td>
+<td><strong>本轮不测，见 §6</strong>（但 R14 已顺手量了合并窗口）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1"><a class="toclink" href="#1">1. 前置条件（缺一项就别开工）</a></h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>条件</th>
+<th>怎么确认</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>隔离网段</strong>：有线口 <code>以太网</code> 接测试段——段内就是本项目的<strong>被测设备（一台 CM941 网关：<code>10.10.10.2</code>）</strong>；办公网走<strong>无线</strong>，两者物理分开</td>
+<td><code>check_test_env.py --iface 以太网</code> 会打印三项关键事实：<strong>DHCP 服务器</strong>（实测 <code>10.10.10.2</code> = CM941 自己）、<strong>默认网关</strong>（本机填的是 <code>10.10.10.1</code>，<strong>那是占位地址、并不存在</strong>；同段测试所有设备都在本机直连网段内、不经过网关，所以它不通属正常）、<strong>ARP 残留</strong>。⚠️ <strong>别选错口</strong>：办公网在 <code>WLAN</code>（<code>192.168.101.0/24</code>，其 DHCP 是 <code>192.168.101.254</code>），<code>以太网 4/3/2</code> 是别的口（未接/内网）。<code>以太网</code> 上的 <code>/16 + DHCP</code> 是<strong>测试段的正常特征</strong>，不算问题</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>被测对端</strong>：CM941 网关本体，或能当 Modbus TCP 主站的工具（Modbus Poll / pymodbus 脚本 / FCT 工具）</td>
+<td>能设置：并发连接数、请求间隔、功能码与批量写长度（FC15/FC16）</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>DHCP 服务器 = 被测网关自己</strong>（本段只有一台：<code>10.10.10.2</code>）</td>
+<td>池容量与租约都在<strong>网关侧</strong>配置：R1 要 1024 台，这台 CM941 的池容量需 ≥ 目标台数（<strong>池差一个就会得到 1023/1024</strong>，那是配置不是缺陷）；R5 要短租约，也在这台上调</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Wireshark（可选）</td>
+<td>R5 核对粘包/重传时用；R1~R4 不强制</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>管理员权限 + Npcap</strong></td>
+<td>本机已具备（<code>check_test_env.py</code> 会确认）</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>独占时间窗</strong></td>
+<td>1024 台单轮 3~5 min；整套建议预留 1 小时，期间不要动网卡配置</td>
+</tr>
+<tr>
+<td>7</td>
+<td>验收阈值与签字人</td>
+<td>默认阈值见各项"通过标准"，有异议开工前改</td>
+</tr>
+<tr>
+<td>8</td>
+<td><strong>以管理员身份运行程序</strong></td>
+<td>exe 的 UAC 清单是 <code>asInvoker</code>（<strong>不会自动提权</strong>）：必须右键 →"以管理员身份运行"（源码运行则用管理员终端）。否则 <code>netsh</code> 加/删网卡 IP 一律失败，现象是日志里 <code>添加IP地址失败:</code> 后面<strong>一片空白</strong>（netsh 把原因写在 stdout，旧版只记 stderr）</td>
+</tr>
+<tr>
+<td>9</td>
+<td><strong>测试网卡地址先固定成静态</strong>（别留 DHCP）</td>
+<td>实测（2026-09-15）：在 DHCP 网卡上 <code>netsh add address</code> 会把<strong>租约地址顶掉</strong>（<code>10.10.10.102</code> → <code>10.10.10.4</code>），删掉最后一条静态地址后网卡变成 <code>169.254.x</code>（APIPA，与网关失联）。建议先把 <code>10.10.10.102/16</code> 手工固定为静态，并选一个<strong>不在 DUT 的 DHCP 池内</strong>的地址（本机 <code>.102</code> 就是池里发的，池内再放静态设备会冲突）</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>为什么隔离网是硬条件</strong>：DHCP 虚拟设备会在这张网卡上<strong>伪造 ARP/DHCP/TCP</strong>（不占真实 IP），静态设备模式则要往网卡 <code>netsh</code> 加<strong>上千个真实 IP</strong>。接办公网既可能干扰同事，也可能被别人的 ARP 表搅乱结果。</p>
+</blockquote>
+<hr />
+<h2 id="2"><a class="toclink" href="#2">2. 开工前自检</a></h2>
+<pre><code class="language-bat">cd &lt;源码树根&gt;                                  :: 例如 CM941Sim\source
+.venv\Scripts\python.exe scripts\check_test_env.py --iface 以太网
+</code></pre>
+<ul>
+<li><strong>期望</strong>：无 <code>FAIL</code>，退出码 0</li>
+<li>两条 <code>WARN</code> 都是<strong>确认项</strong>，逐条确认即可（本机就属于这种情况，不是故障）：</li>
+<li><code>掩码宽于 /24（例如 /16）</code> → 只要这个口是物理隔离的测试段就正常。<code>/16</code> 有 6.5 万个地址，静态设备模式会在该网段内逐个找可用 IP（真失效时由"连续 5 次添加 IP 失败即中止"兜住，不会卡死界面）</li>
+<li><code>网卡 IP 来自 DHCP</code> → 确认这段网上的 DHCP 服务器是<strong>你自己的测试服务器</strong>（测试段自带 DHCP 属正常），而不是办公网/生产网的 DHCP</li>
+<li>顺手看一眼 <code>同机其它在用网卡</code>：<code>WLAN</code> 之类通常是办公网——别把设备建到那边去</li>
+<li>若自检报 <code>ARP 表里有上轮测试的残留</code>（实测 1755 条 <code>00-00-5E-xx</code>）：开工前执行 <code>netsh interface ip delete arpcache</code> 清一次，让本轮从干净基线开始（收尾时同样建议清一次）</li>
+<li>脚本是<strong>只读</strong>的：不改网卡、不发包、不建设备</li>
+<li>两条人工确认（脚本查不出来，但会害你白试半天）：① 程序是<strong>以管理员身份</strong>启动的吗？② 所选网卡的地址是<strong>静态</strong>还是 DHCP？（自检会打印 <code>/16(Dhcp)</code> 这样的标记——若是 <code>Dhcp</code>，先按 §1 第 9 条固定成静态再建静态设备）</li>
+</ul>
+<hr />
+<h2 id="3"><a class="toclink" href="#3">3. 回归项</a></h2>
+<h3 id="r1-dhcp"><a class="toclink" href="#r1-dhcp">R1 DHCP 千台取址</a></h3>
+<pre><code class="language-bat">.venv\Scripts\python.exe tests\test_dhcp_optimization.py
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>看什么</strong></td>
+<td>脚本打印的取址成功数；<code>virtual_net.stats()</code> 的 <code>tcp_seen</code> / <code>tcp_hit</code>；<code>CDHCPModbusServer.get_send_stats()</code> 的 <code>sent</code> / <code>failed</code> / 连续失败</td>
+</tr>
+<tr>
+<td><strong>通过标准</strong></td>
+<td>取址 <strong>1024/1024</strong>；<code>tcp_seen == tcp_hit</code>（分发无重复回调）；<code>failed</code> 不持续增长</td>
+</tr>
+<tr>
+<td><strong>失败先查</strong></td>
+<td>① 先看自检打印的<strong>实际 DHCP 服务器是哪台</strong>、其池配置多大（<strong>池容量不足时"1023/1024"是正常现象，不是缺陷</strong>）；② <code>cm941sim.log</code> 里 <code>超时</code> / <code>重试</code> 的密度</td>
+</tr>
+</tbody>
+</table>
+<h3 id="r2-dhcp"><a class="toclink" href="#r2-dhcp">R2 静态 + DHCP 混合收发</a></h3>
+<ol start="0">
+<li><strong>先决</strong>：确认程序以管理员运行、且测试网卡已是<strong>静态</strong>地址（见 §1 第 8/9 条）——模式 2 会给网卡加 IP，这一步不对就会像 2026-09-15 那样连续失败或把本机地址顶掉</li>
+<li>GUI →【批量创建设备】<strong>模式 2</strong>：隔离段内建 100 台静态 IP（记下起始 IP/端口；IP 要避开 DUT 的 DHCP 池）</li>
+<li>GUI →【批量创建设备】<strong>模式 1</strong>：再建若干 DHCP 虚拟设备</li>
+<li>用主站逐台读四类内存（线圈/离散输入/保持/输入寄存器）</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>看什么</strong></td>
+<td>每台读值是否正确；<code>arp_hit</code> 是否随访问增长；设备状态是否都"通信中"</td>
+</tr>
+<tr>
+<td><strong>通过标准</strong></td>
+<td>全部读对；无"未通信"设备；删除若干设备后<strong>网卡 IP 只掉后端自己加的那些</strong>（<code>cm941sim_added_ips.json</code> 可核对登记表；用户手工配的同名 IP 不能被删）</td>
+</tr>
+<tr>
+<td><strong>顺便验</strong></td>
+<td>退出程序时日志应出现"已从网卡移除 N 个后端添加的 IP"，且 <code>netsh interface ip show addresses 以太网</code> 只剩测试前的 IP</td>
+</tr>
+</tbody>
+</table>
+<h3 id="r3-xml"><a class="toclink" href="#r3-xml">R3 XML 导入导出往返</a></h3>
+<ol>
+<li>用 <code>xml文件信息\附件2-XML文件示例</code> 建 1 台 XML 设备（<strong>不必启动</strong>）</li>
+<li>导出设备配置 → 再新建一台空的 → 导入刚导出的 XML → 逐项对比</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>通过标准</strong></td>
+<td>寄存器值与属性一致；<strong>41001 起的属性不再为空</strong>（2026-09 修的"无连接导出内存尺寸"）；非连续地址映射被拒绝并重建（不变量校验），不会读写错位</td>
+</tr>
+<tr>
+<td><strong>注意</strong></td>
+<td>导出<strong>不要求设备在运行</strong>：无连接时走的是服务端已配置内存</td>
+</tr>
+</tbody>
+</table>
+<h3 id="r4-fc16"><a class="toclink" href="#r4-fc16">R4 FC16 严格主站联调</a></h3>
+<p>用主站对同一台设备连续做：批量写保持寄存器（FC16）→ 读回校验 → 再写（观察后续请求是否错位）。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>通过标准</strong></td>
+<td>FC16 响应 = <strong>起始地址(2B) + 寄存器数量(2B)</strong>，长度字段正确；后续请求/响应不错位；写入字节数与请求一致</td>
+</tr>
+<tr>
+<td><strong>失败先查</strong></td>
+<td>主站侧报文解析日志 + <code>cm941sim.log</code>（应用侧功能码处理在 <code>handler.py</code>，离线有守卫）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="r5-dhcp"><a class="toclink" href="#r5-dhcp">R5 DHCP 事务串行化（短租约并发）</a></h3>
+<ol>
+<li>在 CM941（<code>10.10.10.2</code>）上把 DHCP 租约调短（例如 60 s）</li>
+<li>建 1024 台 DHCP 设备并全部启动，等它们进入续约周期</li>
+<li>期间并发地删除/重建若干台，制造"续约 + 重建"叠加</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>看什么</strong></td>
+<td>是否有设备莫名掉线/取不到地址；<code>cm941sim.log</code> 里"超时/错配"是否激增；<code>tcp_seen/tcp_hit</code> 是否仍相等</td>
+</tr>
+<tr>
+<td><strong>通过标准</strong></td>
+<td>无成片掉线；日志无错配；续约期间的读请求延迟与 R1 同量级</td>
+</tr>
+<tr>
+<td><strong>背景</strong></td>
+<td>事务已用 <code>_txn_lock</code> 串行化（DORA/RENEW 不再并发），本项就是验它在真机并发下没有副作用（例如长时间持锁导致设备"卡住"）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="4-2026-09"><a class="toclink" href="#4-2026-09">4. 历史基线（本机 2026-09 实测，供对比）</a></h2>
+<table>
+<thead>
+<tr>
+<th>设备数</th>
+<th>读成功</th>
+<th>单轮中位延迟</th>
+<th>嗅探器数</th>
+<th>停止耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>30（优化前）</td>
+<td>30/30</td>
+<td>88 ms</td>
+<td>60</td>
+<td>—</td>
+</tr>
+<tr>
+<td>30（优化后）</td>
+<td>30/30</td>
+<td>15 ms</td>
+<td>2</td>
+<td>—</td>
+</tr>
+<tr>
+<td>100</td>
+<td>100/100</td>
+<td>16 ms</td>
+<td>2</td>
+<td>3.9 s</td>
+</tr>
+<tr>
+<td>200 / 300 / 500</td>
+<td>全部</td>
+<td>16~31 ms</td>
+<td>2</td>
+<td>1.6~3.7 s</td>
+</tr>
+<tr>
+<td><strong>1024</strong></td>
+<td><strong>1024/1024</strong></td>
+<td><strong>16~40 ms</strong></td>
+<td><strong>2</strong></td>
+<td><strong>6.7~8.1 s</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>1024 台工作集约 256~260 MB、句柄约 6358；取址 18 s（网络已暖）/ 167 s（冷启动首轮）</li>
+<li><code>tcp_seen == tcp_hit</code>（1024 台时 5088/5088、5092/5092）</li>
+<li>若你的结果与上表<strong>同量级</strong>即通过；明显劣化（延迟翻倍、嗅探器数暴涨、取址超 5 min）再深挖</li>
+</ul>
+<hr />
+<h2 id="5"><a class="toclink" href="#5">5. 结果记录表（填这张就够）</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>日期</th>
+<th>执行人</th>
+<th>结果</th>
+<th>关键数据</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>环境自检</td>
+<td></td>
+<td></td>
+<td></td>
+<td>FAIL/WARN 条目</td>
+<td></td>
+</tr>
+<tr>
+<td>R1 千台取址</td>
+<td></td>
+<td></td>
+<td></td>
+<td>取址数、tcp_seen/tcp_hit</td>
+<td></td>
+</tr>
+<tr>
+<td>R2 混合收发</td>
+<td></td>
+<td></td>
+<td></td>
+<td>读对台数、退出清理数</td>
+<td></td>
+</tr>
+<tr>
+<td>R3 XML 往返</td>
+<td></td>
+<td></td>
+<td></td>
+<td>属性是否非空</td>
+<td></td>
+</tr>
+<tr>
+<td>R4 FC16</td>
+<td></td>
+<td></td>
+<td></td>
+<td>响应长度/字节数</td>
+<td></td>
+</tr>
+<tr>
+<td>R5 串行化</td>
+<td></td>
+<td></td>
+<td></td>
+<td>掉线数、超时条数</td>
+<td></td>
+</tr>
+<tr>
+<td>收尾：网卡是否干净</td>
+<td></td>
+<td></td>
+<td></td>
+<td>残留 IP 数</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="6-todo"><a class="toclink" href="#6-todo">6. 暂不测试 / TODO</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>状态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>粘包窗口（timesticky）</strong></td>
+<td><strong>本轮不测</strong>（用户拍板：出问题再调试）</td>
+<td>目前<strong>只在 <code>python src\CDHCPModbusServer.py</code> 的交互式 CLI 里可设</strong>（<code>sticky</code> 命令，单连接级）；GUI 与 <code>core/rpc.py</code> 都<strong>没有入口</strong>。若现场真的出现粘包相关异常，再补：<code>api.set_sticky(device_id, seconds)</code> + <code>rpc</code> 的 <code>system.set_sticky</code> + GUI 输入框 + 离线守卫，然后做专项抓包验证（同 TCP 段内合并多个 Modbus 响应）</td>
+</tr>
+<tr>
+<td>并发 <code>netsh</code> 清理</td>
+<td>待真机确认</td>
+<td>退出清理已改为有界线程池（8 线程）。Windows 对同一网卡的 IP 变更会串行化，理论上安全，但<strong>未在真机验证</strong>——R2 收尾时顺便看一眼日志里的"成功/失败/用时"</td>
+</tr>
+<tr>
+<td>真机回归其他项</td>
+<td>本文 R1~R5</td>
+<td>离线 297 项覆盖不到的都在上面</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="7"><a class="toclink" href="#7">7. 收尾与回滚</a></h2>
+<ol>
+<li>GUI 停止全部设备 → 正常退出（<strong>不要用任务管理器强杀</strong>：onefile 会残留 <code>%TEMP%\_MEI*</code>）</li>
+<li>核对网卡干净：<code>netsh interface ip show addresses 以太网</code> —— 只应剩测试前的 IP</li>
+<li>归档：<code>cm941sim.log</code>（含 <code>.1</code>…<code>.5</code>）、导出的 XML、抓包文件、本清单的结果记录表</li>
+<li>中途回滚：设备清单在 <code>cm941sim_cm941sim_devices.json</code>（启动时会问是否恢复）；网卡 IP 登记表在 <code>cm941sim_added_ips.json</code>（启动对账会自动核对保留/清理）</li>
+<li>若怀疑环境没清干净：<code>python scripts\check_test_env.py --iface 以太网</code> 再看一遍遗留项</li>
+<li><strong>本机地址被顶掉或变成 <code>169.254.x</code>（APIPA）时怎么恢复</strong>：<br />
+<code>bat
+   netsh interface ip set address name="以太网" source=dhcp
+   ipconfig /renew "以太网"</code><br />
+   （实测这套命令能把地址从 CM941 取回来；恢复后 <code>ping 10.10.10.2</code> 应通）</li>
+</ol>
+<hr />
+<h2 id="8-r6-r21-ip-v1010-v1024"><a class="toclink" href="#8-r6-r21-ip-v1010-v1024">8. R6 ~ R21：对话框关闭不再崩溃 + 不闪黑窗口 + 设备列表立刻可见 + 三模式自检 + 分步链路 + 恢复补 IP + 延迟校验（v1.0.10 ~ v1.0.24）</a></h2>
+<blockquote>
+<p><strong>R11（v1.0.16）</strong>：两个进程接力，复现"<strong>保存 → 正常退出（摘 IP）→ 恢复 → 启动</strong>"：<br />
+第一轮 <code>CM941SIM_SELFTEST=steps1:5</code> + <code>CM941SIM_SELFTEST_DROP_IPS=1</code> + <code>CM941SIM_SELFTEST_SAVE=1</code><br />
+（跑完会摘掉网卡 IP 并保存清单）；第二轮 <code>CM941SIM_SELFTEST=restore:1</code>。<br />
+通过标准：恢复后 <code>[恢复3] …在网卡上=False</code>、启动后 <code>[恢复5] …在网卡上=True</code>、<br />
+<code>[恢复4]</code> 运行中=台数、<code>[恢复6]</code> 真连读回 11 字节。这两条正是"启动路径自动补 IP"的修复点。</p>
+<p><strong>R12（v1.0.16）</strong>：<code>python scripts\verify_review_fixes.py</code>（不需要网卡的那几项 +<br />
+一项静态设备真连）逐条打 OK/不OK，退出码即结论；另外用<br />
+<code>CM941SIM_SELFTEST_DELAY_MS=-5000</code> 跑创建对话框，应看到弹框"响应延迟必须在0-10000ms之间"<br />
+且对话框保留、设备数 0。</p>
+<p><strong>R13（v1.0.17）</strong>：<code>python scripts\verify_http_chunked.py</code> —— 真起 <code>adapters.http_api</code><br />
+（127.0.0.1:18788）用裸 socket 发 6 种请求：正常 POST 200、chunked 200、<br />
+<strong><code>-ff</code> 块长 400 <code>bad_chunked</code></strong>、非对象 body 400 <code>invalid_params</code>、GET <code>/contract</code> 200、未知路径 404。</p>
+<p><strong>R14（v1.0.17）</strong>：<code>python scripts\verify_dhcp_live.py 以太网</code> —— 建 1 台 DHCP 虚拟设备，<br />
+<strong>从网段内的 CM941 取到真实租约</strong>（实测 <code>10.10.5.x</code>），<code>ping</code> 热 ARP 后真连读 Modbus（11 字节），<br />
+<strong>保持 1 个连接再导出 XML</strong>（应 15 个 <code>&lt;NIICAAttribute&gt;</code>，不是空壳），<br />
+同连接上设 <code>timesticky=0.4s</code> 连发两个请求验证<strong>粘包合并</strong>（一次 recv 收到 22 字节、两个响应同包），<br />
+最后 <code>SO_LINGER(1,0)</code> 发 RST 关闭并确认设备侧残留连接 = 0。<br />
+⚠️ 连接前<strong>必须先 ping 一次</strong>：刚拿到租约时 ARP 还没热，直接 <code>connect()</code> 会超时（实测 0.07s vs 超时）。<br />
+这条会占用被测网关的一个 DHCP 租约，跑完脚本自己删设备。</p>
+<p><strong>R20（v1.0.23）</strong>：第六轮专项发现 DHCP 链路的 XML 地址映射<strong>从未生效</strong>（调用点传扁平 <code>{索引:地址}</code>、连接侧找 <code>reverse_map</code>），非连续地址会读错寄存器。离线复核：<code>python scripts\verify_modbus_mapping.py</code> —— 扁平/包装两种形态都要：40001→1111、40003→2222、40010→3333、空洞 40002 回 0x83/0x02；内部异常回 0x83/0x04。<strong>遗留</strong>：还没用非连续地址的 XML 模板在真机 DHCP 链路跑一轮（读写都要），建议补。</p>
+<p><strong>R19（v1.0.22）</strong>：现场 <code>response_delay=10ms</code> 时原来<strong>每个响应创建一个 threading.Timer 线程</strong>（100 请求/秒 = 每秒上百线程），是长尾大头；改为单线程延时调度器后实测 p90 202→<strong>168 ms</strong>、p99 348→<strong>246 ms</strong>。握手时延（决定网关窗口档位）：客户端完整握手 p50 12.3 / p90 20.0 / p99 36.2 ms，<strong>超 50 ms 仅 0.5%</strong>；模拟器侧 SYN→SYN-ACK p50 13.0 / p90 22.4 ms，超 50 ms 1.4% → <strong>50 ms 档可用，20 ms 档仍不建议</strong>。复跑：<code>python scripts\verify_handshake_latency.py 20 20 以太网</code> / <code>python scripts\verify_burst_load.py 20 40 400 以太网</code>。</p>
+<p><strong>R18（v1.0.21）</strong>：网关的连接等待窗口是可选配置（20/50/100/200/500/1000 ms），所以 SYN→SYN-ACK 得进 20 ms 才有意义。复跑：<code>python scripts\verify_handshake_latency.py 10 12 以太网</code> —— 同时给两个口径：① 客户端完整三次握手；② <strong>原始 SYN 探测（只等 SYN-ACK）= 网关窗口里真正计时的那段</strong>。实测（16 核、10 台设备）模拟器侧 p50 <strong>13 ms</strong> / p90 <strong>33 ms</strong>（GIL 切换间隔 0.2 ms 档），但 p99 仍有 150~260 ms 毛刺：<strong>20/50 ms 档会有零星超窗，100/200 ms 档没问题</strong>。要根治 20 ms 档需换接收路径（原始 Npcap 句柄/C 扩展），不在本轮。</p>
+<p><strong>R17（v1.0.20）</strong>：对着 capture4_分析报告.md 的残余问题做的四项——① SYN 不入队、在嗅探线程内直接应答（网关窗口只有 200 ms）；② 单次 <code>sniff()</code> 超时 1 s → 10 s（每次返回都会重开 Npcap 句柄，太短会丢缓冲里的包，这是<code>22 个请求无 ACK / 5 次握手无 SYN-ACK</code>的嫌疑源）；③ 队列满改为<strong>退回同步处理</strong>不再丢弃；④ 分片/线程按 CPU 核数自适应（<code>SHARDS</code>≤16、<code>WORKERS</code>≤8）+ 每 30 s 一行嗅探统计日志。复跑：<code>python scripts\verify_dispatch_throughput.py</code>（实测 943 → 4527 包/s）；真机突发 <code>python scripts\verify_burst_load.py 20 40 400 以太网</code>。</p>
+<p><strong>R16（v1.0.19）</strong>：python scripts\verify_dispatch_throughput.py 是离线微基准（每包 0.5 ms 假成本 × 3000 包），<code>legacy（SHARDS=1 WORKERS=0）</code> vs <code>分片+线程池</code> 应看到约 3~4 倍差距（实测 864 → 3386 包/s）；python scripts\verify_burst_load.py [设备数] [轮数] [间隔ms] [网卡] 是可选的真机突发（会占用网段 DHCP 租约），对照方式：set CM941SIM_VNET_SHARDS=1 + set CM941SIM_VNET_WORKERS=0 即旧的单嗅探器同步路径。</p>
+<p><strong>R15（v1.0.18）</strong>：<code>python scripts\verify_pcap_replay.py [pcap路径]</code> —— 把抓包里的 TCP 帧按目的 IP<br />
+喂给 <code>CDHCPModbusServer.handle_tcp_packet</code>（发送用替身接住、不出网卡），统计并判定：<br />
+<strong>响应/数据段 ≥95%、幻影 ACK = 0、过期 SYN-ACK = 0、无静默连接</strong>。<br />
+这就是 <code>capture2_分析报告.md</code> §7 要的验收判据，任何新抓包都能秒级复核。<br />
+实测 <code>capture2.pcapng</code>：修复前 0/723 响应、395 幻影 ACK、41 过期 SYN-ACK；修复后 701/723（97%）、0、0。</p>
+<p><strong>R9（v1.0.13）</strong>：<code>CM941SIM_SELFTEST</code> 现在支持 <code>create1:N</code> / <code>create2:N</code> / <code>create3:N</code> 三种模式，跑完都会打印“对话框是否关闭 / 当前设备数 / 设备列表行数”。模式3 用 <code>xml文件信息\附件2-XML文件示例\SAMPLE-1.xml</code> 作模板（源码与打包都能定位）。</p>
+<p><strong>R10（v1.0.14）</strong>：<code>steps1:N</code> / <code>steps2:N</code> / <code>steps3:N</code> 分四步跑完整链路，每步打印 OK/不OK：<br />
+① 创建（设备数 + 列表行数）→ ② <code>start_all()</code>（运行中台数）→ ③ <strong>真开 TCP 发 FC3 读保持寄存器</strong><br />
+（模式1/2；模式3 是虚拟设备没有真实 IP，改为核对运行态 + 内存可读）→ ④ <code>stop_all()</code>（运行中 0 台）。<br />
+实测（v1.0.14，每模式 10 台）：模式1 <code>10.10.12.10:502</code>、模式2 <code>10.10.11.10:50000</code>（<strong>模式2 端口是<br />
+<code>50000</code> 起的动态端口，不是 502</strong>）都收到 11 字节合法响应、保持寄存器0=136；三步全 OK、退出码 0。</p>
+<p><strong>R8（v1.0.12）</strong>：创建完成后左侧<strong>设备列表必须立刻出现这 30 行</strong>（修复前恒为空 —— 前端缓存了后端快照，见《源码优化说明》§9.28）。同一轮自检里看 [自检] 设备列表行数: 30 即可。</p>
+</blockquote>
+<p><strong>背景</strong>：v1.0.5~v1.0.9 都在"模式2 创建 30 个设备"收尾时被 <code>tcl9tk90.dll</code> 打成 <code>0xC0000005</code><br />
+（崩溃点在 <code>create_devices</code> 的 <code>dialog.destroy()</code>）。根因与修复见《源码优化说明》§9.26。</p>
+<p><strong>怎么测（可自动化，不用手点）</strong>：给 exe 设两个环境变量即可跑完整流程 ——</p>
+<pre><code class="language-bat">set CM941SIM_SELFTEST=create2:30
+set CM941SIM_SELFTEST_IFACE=以太网
+Release\CM941Sim_v1.0.22.exe
+</code></pre>
+<p><strong>通过标准</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>检查点</th>
+<th>期望</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>退出码</td>
+<td><code>0</code>（<code>-1073741819</code> = 又崩了）</td>
+</tr>
+<tr>
+<td>窗口闪烁（R7）</td>
+<td>全程<strong>不应出现</strong>任何黑窗口</td>
+</tr>
+<tr>
+<td><code>cm941sim.log</code></td>
+<td>有 <code>模式2创建进度: 已成功 20/30</code>、<code>[销毁诊断] 对话框已销毁</code></td>
+</tr>
+<tr>
+<td>cm941sim_crash.log</td>
+<td><strong>没有</strong> Windows fatal exception 新条目</td>
+</tr>
+<tr>
+<td>设备列表（R8）</td>
+<td>日志里 [自检] 设备列表行数: 30，界面上左侧也确有 30 行</td>
+</tr>
+<tr>
+<td>网卡</td>
+<td>退出后 <code>10.10.11.x</code> 全部清掉（手工按 §7 清理）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>实测记录（2026-09-15，本机 <code>以太网</code>，每轮 30 个设备）</strong>：原路径 6 轮崩 2 轮；<br />
+新收尾顺序（<code>grab_release → withdraw → 逐个子控件 → 窗口</code>）源码 13 轮 + 交付 exe 6 轮全部通过。<br />
+外部命令（<code>netsh</code>/<code>powershell</code>）改走 <code>core/syscmd.py</code>（<code>CREATE_NO_WINDOW</code>）后不再新建控制台窗口。</p>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>用户手册</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            line-height: 1.8;
+            color: #333;
+            background-color: #f9f9f9;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        h1, h2, h3, h4 {
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #2980b9;
+            text-align: center;
+            border-bottom: 3px solid #2980b9;
+        }
+
+        h2 {
+            font-size: 1.8em;
+        }
+
+        h3 {
+            font-size: 1.4em;
+            border-bottom: 1px solid #bdc3c7;
+        }
+
+        p {
+            margin: 15px 0;
+            text-indent: 2em;
+        }
+
+        ul, ol {
+            margin: 15px 0 15px 30px;
+        }
+
+        li {
+            margin: 5px 0;
+        }
+
+        /* 目录样式 */
+        .toc-container {
+            background-color: #ecf0f1;
+            border-left: 5px solid #3498db;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .toc-container h2 {
+            color: #2c3e50;
+            font-size: 1.5em;
+            border-bottom: none;
+            margin-top: 0;
+        }
+
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+
+        .toc li {
+            margin: 8px 0;
+            padding-left: 10px;
+        }
+
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .toc a:hover {
+            color: #e74c3c;
+            text-decoration: underline;
+        }
+
+        .toc ul ul {
+            padding-left: 25px;
+        }
+
+        /* 代码块样式 */
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "Courier New", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+
+        /* 表格样式 */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        th, td {
+            border: 1px solid #bdc3c7;
+            padding: 12px;
+            text-align: left;
+            text-indent: 0;
+        }
+
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+
+        tr:nth-child(even) {
+            background-color: #ecf0f1;
+        }
+
+        tr:hover {
+            background-color: #d5dbdb;
+        }
+
+        /* 强调样式 */
+        strong {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        em {
+            font-style: italic;
+            color: #8e44ad;
+        }
+
+        /* 锚点偏移，防止被导航栏遮挡 */
+        [id] {
+            scroll-margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>用户手册</h1>
+
+        <!-- 目录 -->
+        
+
+        <!-- 主要内容 -->
+        <div class="content">
+            <h1 id="cm941sim"><a class="toclink" href="#cm941sim">CM941Sim 用户手册</a></h1>
+<h2 id="_1"><a class="toclink" href="#_1">文档信息</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>软件名称</td>
+<td>CM941Sim（Modbus TCP 设备模拟器 / 设备管理器）</td>
+</tr>
+<tr>
+<td>软件版本</td>
+<td>v1.7.9</td>
+</tr>
+<tr>
+<td>文档版本</td>
+<td>v2.0（按本目录源码重建后的实际行为重写）</td>
+</tr>
+<tr>
+<td>适用平台</td>
+<td>Windows 10 / 11 x64</td>
+</tr>
+<tr>
+<td>运行方式</td>
+<td>打包版直接运行 exe；开发/调试可源码运行</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>本手册对应<strong>由本目录源码打包出来的版本</strong>。与旧版（文档 v1.1 / 软件 v1.6）相比，日志、DHCP 续约、Modbus 异常响应、设备清单保存等行为都有变化，第 13 章列出了差异清单。</p>
+</blockquote>
+<hr />
+<h2 id="1"><a class="toclink" href="#1">1. 软件概述</a></h2>
+<p>CM941Sim 是运行在 PC 上的 <strong>Modbus TCP 从站（设备端）模拟器</strong>，用于替代真实仪表做网关/主站的联调与压力测试：</p>
+<ul>
+<li>单台虚拟仪表 = 一个独立 Modbus TCP 从站（默认端口 502），支持线圈、离散输入、保持寄存器、输入寄存器四类内存，寄存器可按固定值 / 翻转 / 递增 / 递减等方式自动变化；</li>
+<li>两种设备形态：</li>
+<li><strong>静态IP设备</strong>：真实占用本机某个 <code>IP:端口</code>（底层是普通 socket 监听）；</li>
+<li><strong>DHCP设备</strong>：虚构 IP/MAC，通过 DHCP 拿地址，用 Npcap 嗅探 + 自行组包实现 ARP/TCP 通信，本机 <code>ipconfig</code> 看不到这些虚拟 IP；</li>
+<li>设备数量：软件建议总量 ≤ 1024 台；DHCP 设备不占真实端口，适合大批量模拟。</li>
+</ul>
+<hr />
+<h2 id="2"><a class="toclink" href="#2">2. 运行前提</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>操作系统</td>
+<td>Windows 10 / 11 x64</td>
+</tr>
+<tr>
+<td>权限</td>
+<td><strong>管理员权限</strong>（DHCP 虚拟设备需要收发原始报文、发送免费 ARP；<code>netsh</code> 添加虚拟 IP 也需要）</td>
+</tr>
+<tr>
+<td>驱动</td>
+<td><strong>必须安装 Npcap</strong>（安装时勾选 <em>WinPcap API-compatible Mode</em>）；未安装时 DHCP 设备收不到任何报文</td>
+</tr>
+<tr>
+<td>网卡</td>
+<td>至少一块可用网卡；程序启动后需在"全局配置"里选择并<strong>确认网卡</strong>（确认后不可更改，需重启程序）</td>
+</tr>
+<tr>
+<td>防火墙</td>
+<td>静态IP设备是真实监听，首次运行需允许该程序通过防火墙；DHCP 设备走嗅探，不受入站规则限制但怕杀软拦 raw socket</td>
+</tr>
+<tr>
+<td>磁盘</td>
+<td>日志按 20MB × 5 份轮转（总量上限 100MB），不需要人工清理</td>
+</tr>
+</tbody>
+</table>
+<p>源码运行还需要：Python 3.8+、<code>pip install -r requirements.txt</code>（scapy）。</p>
+<hr />
+<h2 id="3"><a class="toclink" href="#3">3. 启动与退出</a></h2>
+<p><strong>打包版</strong>：双击 <code>CMDBServer_v1.7.9.exe</code>（建议右键以管理员身份运行），窗口标题为 <code>CM941Sim 设备管理器 v1.7.9</code>。窗口模式下没有控制台黑窗（需要控制台日志时设环境变量 <code>CM941SIM_LOG_CONSOLE=1</code>）。</p>
+<p><strong>源码方式</strong>：<code>python run_gui.py</code> 或双击 <code>启动GUI.bat</code>。</p>
+<p><strong>日志位置</strong>：<code>cm941sim.log</code>，写在<strong>程序所在目录</strong>（打包后=exe 所在目录，源码运行=源码目录），不再随"当前工作目录"变化。超过 20MB 自动轮转为 <code>cm941sim.log.1</code> … <code>.5</code>。</p>
+<p><strong>退出</strong>：菜单"文件 → 退出"或关闭窗口，会先停止所有运行中的设备，然后<strong>自动保存设备清单</strong>并刷盘日志。</p>
+<hr />
+<h2 id="4"><a class="toclink" href="#4">4. 快速上手（五步）</a></h2>
+<ol>
+<li><strong>确认网卡</strong>：左侧"全局配置"选择网卡 → 点【确认网卡】→ 确认对话框选"是"；</li>
+<li><strong>批量创建设备</strong>：点【批量创建设备】→ 选模式（先试模式1）→ 填 IP / 起始端口 502 / 数量 → 需要时改内存参数 → 【创建】；</li>
+<li><strong>启动设备</strong>：在设备列表中选中设备（可多选）→ 点【启动设备】；状态依次变为 <code>未启动</code> → <code>未通信</code>（静态IP）或 <code>未获取IP</code>（DHCP）→ <code>通信中</code>；</li>
+<li><strong>内存配置</strong>（可选）：选中设备 →【内存配置】，查看/修改寄存器初值与变化模式；</li>
+<li><strong>联调验证</strong>：用 Modbus 客户端（Modbus Poll 等）连接 <code>IP:端口</code> 读写寄存器。</li>
+</ol>
+<hr />
+<h2 id="5"><a class="toclink" href="#5">5. 三种批量创建模式</a></h2>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>名称</th>
+<th>设备类型</th>
+<th>关键参数</th>
+<th>设备ID</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模式1</td>
+<td>同IP连续端口号</td>
+<td>静态IP</td>
+<td>IP地址、起始端口、数量、子网掩码、响应延迟(ms)</td>
+<td><code>IP:端口</code></td>
+</tr>
+<tr>
+<td>模式2</td>
+<td>连续IP地址</td>
+<td>静态IP</td>
+<td>起始IP、IP尾号范围(2-254)、端口方式（固定端口 / 动态：端口=50000+设备序号）、子网掩码、响应延迟</td>
+<td><code>IP:端口</code></td>
+</tr>
+<tr>
+<td>模式3</td>
+<td>xml模版从站创建</td>
+<td>DHCP</td>
+<td>XML模板文件、数量、名称前缀(≤12字符)、租约时间、续约模式</td>
+<td><code>网卡:MAC:端口</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>模式1/2：内存参数在创建对话框里手工配置（4 个页签）；</li>
+<li>模式3：内存完全由 XML 决定，界面不提供手工配置；MAC 自动生成为 <code>00:00:5E:00:53:xx</code>；</li>
+<li>所有创建操作都需要二次确认，确认框里会列出模式、数量、网络参数与内存摘要。</li>
+</ul>
+<hr />
+<h2 id="6"><a class="toclink" href="#6">6. 内存配置</a></h2>
+<h3 id="61"><a class="toclink" href="#61">6.1 四类内存</a></h3>
+<table>
+<thead>
+<tr>
+<th>内存类型</th>
+<th>地址范围</th>
+<th>读写</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>COILS（线圈）</td>
+<td>00001-09999</td>
+<td>RW</td>
+<td>布尔</td>
+</tr>
+<tr>
+<td>DISINPUT（离散输入）</td>
+<td>10001-19999</td>
+<td>RO</td>
+<td>布尔</td>
+</tr>
+<tr>
+<td>INPUTREG（输入寄存器）</td>
+<td>30001-39999</td>
+<td>RO</td>
+<td>数值 0-65535</td>
+</tr>
+<tr>
+<td>HOLDREG（保持寄存器）</td>
+<td>40001-49999</td>
+<td>RW</td>
+<td>数值 0-65535</td>
+</tr>
+</tbody>
+</table>
+<h3 id="62"><a class="toclink" href="#62">6.2 变化模式</a></h3>
+<ul>
+<li>布尔量：<strong>固定值</strong>（0/1）、<strong>翻转值</strong>（每 N ms 翻转）；</li>
+<li>数值量：<strong>固定值</strong>（0-65535）、<strong>递增</strong>、<strong>递减</strong>（配最小值/最大值/步进/变化间隔）；</li>
+<li>单个寄存器可单独设置 <strong>固定值</strong> 或 <strong>不处理(no_change)</strong>：不处理的寄存器跳过自动变化，但仍可被客户端写入；单独配置优先于全局配置，【批量设置全部】会清空单独配置。</li>
+</ul>
+<h3 id="63-xml"><a class="toclink" href="#63-xml">6.3 XML 设备的地址映射</a></h3>
+<p>XML 设备的寄存器不连续分配，用"地址映射表"把 Modbus 地址映射到连续内存索引：</p>
+<pre><code>COILS     lookup = 协议地址 + 1
+DISINPUT  lookup = 协议地址 + 10001
+INPUTREG  lookup = 协议地址 + 30001
+HOLDREG   lookup = 协议地址 + 40001
+</code></pre>
+<p>非 XML 设备（模式1/2）使用线性映射，地址 = 索引。</p>
+<hr />
+<h2 id="7"><a class="toclink" href="#7">7. 两类设备的差异（排障必读）</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>静态IP设备</th>
+<th>DHCP设备</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>实现</td>
+<td>真实 socket 监听（<code>bind</code>/<code>listen</code>/<code>accept</code>）</td>
+<td>不建监听 socket；用 Npcap 嗅探 + 自组 ARP/TCP 包</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td>普通 TCP 栈 + 防火墙放行 + 虚拟 IP 需加到网卡（<code>netsh</code>）</td>
+<td><strong>Npcap + 管理员权限</strong></td>
+</tr>
+<tr>
+<td>IP 可见性</td>
+<td>本机 <code>ipconfig</code> 可见</td>
+<td>不可见（虚拟）</td>
+</tr>
+<tr>
+<td>连接上限</td>
+<td>每台设备最多 4 路 TCP 连接，超出静默拒绝</td>
+<td>同样 4 路，超出回 RST</td>
+</tr>
+<tr>
+<td>停止设备</td>
+<td>立即断开所有连接并释放端口，可马上用同一 <code>IP:端口</code> 重启</td>
+<td>停止 ARP/TCP 嗅探线程、发送 ARP 下线通知</td>
+</tr>
+</tbody>
+</table>
+<p>设备状态：<code>未启动</code> / <code>未获取IP</code> / <code>未通信</code> / <code>通信中</code>；列表每 5 秒自动刷新。</p>
+<hr />
+<h2 id="8-dhcp"><a class="toclink" href="#8-dhcp">8. DHCP 设备与续约</a></h2>
+<ul>
+<li>启动流程：广播 <code>DHCP DISCOVER</code> → 等 <code>OFFER</code> → 发 <code>REQUEST</code> → 等 <code>ACK</code> → 拿到 IP 后启动 ARP 应答、发送免费 ARP，进入续约管理；</li>
+<li>DHCP 选项：Option 60 = <code>NIICADevice</code>，Option 61 = 设备名，Option 55 = 1,3,6,15,28,51,58,59；</li>
+<li><strong>续约模式</strong>（创建时选）：</li>
+<li><strong>协议模式（RFC 2131，默认）</strong>：使用服务器返回的租约与 T1/T2（服务器未给时按 50% / 87.5% 计算）；</li>
+<li><strong>配置模式（GUI时间）</strong>：使用界面填写的租约时间，过半时续约；</li>
+<li><strong>续约失败会退避重试</strong>：首次失败后按 5s→10s→…→最长 1 小时退避（同时参考"距 T1/T2 剩余时间的 1/8"），日志只在"首次触发 / 首次失败 / 每 5 分钟汇总 / 恢复成功"时记录——不会再出现旧版那种每十几秒刷两行的日志洪水；</li>
+<li><strong>网段内没有 DHCP 服务器时</strong>：重新 DISCOVER 的间隔按 10s→20s→…→300s 退避，日志同样聚合；</li>
+<li>租约到期仍未续上会重新走 DORA；设备停止前会发送 <code>RELEASE</code> 并广播 ARP 下线通知。</li>
+</ul>
+<hr />
+<h2 id="9"><a class="toclink" href="#9">9. 日志</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>位置</td>
+<td>程序所在目录（打包后=exe 目录）</td>
+</tr>
+<tr>
+<td>编码/格式</td>
+<td>UTF-8；<code>[YYYY-MM-DD HH:MM:SS] 内容</code>，级别前缀 <code>WARNING:</code> / <code>ERROR:</code> / <code>DEBUG:</code></td>
+</tr>
+<tr>
+<td>轮转</td>
+<td>单文件 20MB，保留 <code>cm941sim.log.1</code> … <code>.5</code>（总量 ≤ 100MB），写坏前先写临时文件再替换</td>
+</tr>
+<tr>
+<td>退出刷盘</td>
+<td>关闭程序时缓冲区内容会落盘，不再丢最后最多 100 条</td>
+</tr>
+<tr>
+<td>界面</td>
+<td>右侧日志框实时显示，最多保留 2000 行（超出丢弃最早的）；【清空日志】只清界面不删文件；【导出日志】可另存</td>
+</tr>
+<tr>
+<td>级别</td>
+<td>默认 INFO。排查问题时用环境变量 <code>CM941SIM_LOG_LEVEL=DEBUG</code> 打开详细日志（也可在代码中调用 <code>logger.set_level('DEBUG')</code>）</td>
+</tr>
+<tr>
+<td>控制台回显</td>
+<td>打包版默认关闭；需要时设 <code>CM941SIM_LOG_CONSOLE=1</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="10"><a class="toclink" href="#10">10. 设备清单保存与恢复</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自动保存</td>
+<td>退出程序时自动写入程序目录下的 <code>devices.json</code>（原子写，旧文件保留为 <code>.bak</code>）</td>
+</tr>
+<tr>
+<td>自动询问</td>
+<td>下次启动如果发现该文件，会弹窗询问"是否恢复上次的设备清单"（<strong>不会自动恢复</strong>）</td>
+</tr>
+<tr>
+<td>手动操作</td>
+<td>菜单"文件 → 保存当前设备配置 / 恢复上次的设备配置"</td>
+</tr>
+<tr>
+<td>恢复内容</td>
+<td>设备类型/名称/IP/端口/MAC/接口/租约/续约模式/响应延迟/子网掩码、内存配置、寄存器当前值、单寄存器配置、地址映射、XML 配置</td>
+</tr>
+<tr>
+<td>不恢复</td>
+<td>设备状态（一律"未启动"）、DHCP 拿到的 IP（下次重新分配）</td>
+</tr>
+<tr>
+<td>冲突处理</td>
+<td>同 ID、静态设备同 <code>IP:端口</code>、DHCP 同 MAC/设备名 的记录会被跳过并记日志，其余设备正常恢复</td>
+</tr>
+<tr>
+<td>容错</td>
+<td>文件损坏、版本不符、个别记录缺字段都只告警不崩，不影响程序启动</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="11-xml"><a class="toclink" href="#11-xml">11. 配置导入导出（XML）</a></h2>
+<ul>
+<li><strong>导出</strong>：单设备用【导出配置】；多设备用菜单"文件 → 导出设备配置"，根节点 <code>CMDBDeviceCollection</code>；</li>
+<li><strong>导入</strong>（菜单"文件 → 导入设备配置"）：追加导入 / 覆盖导入 / 从 XML 创建（等价模式3）/ 应用到选中设备；</li>
+<li>识别的根节点：批量文件 <code>&lt;CMDBDeviceCollection&gt;</code>，单设备文件 <code>&lt;NIICADEVICE&gt;</code>。</li>
+</ul>
+<p>单设备 XML 结构（字段含义）：</p>
+<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;NIICADEVICE&gt;
+  &lt;NIICAFileHeader&gt;
+    &lt;version&gt;1.0&lt;/version&gt;&lt;revision&gt;1.0&lt;/revision&gt;&lt;Creator&gt;NIICA&lt;/Creator&gt;
+  &lt;/NIICAFileHeader&gt;
+  &lt;NIICADEVICETypeDescription&gt;
+    &lt;NIICAAttribute&gt;
+      &lt;AttrID&gt;3&lt;/AttrID&gt;                 &lt;!-- 属性ID --&gt;
+      &lt;TAG&gt;register1&lt;/TAG&gt;               &lt;!-- 标签名（界面&quot;备注&quot;列） --&gt;
+      &lt;AttrDescription&gt;保持寄存器&lt;/AttrDescription&gt;
+      &lt;DATATYPE&gt;UINT16&lt;/DATATYPE&gt;        &lt;!-- FLOAT32/STRING/UINT16/UINT16-ENUM/UINT16-BIT/DATABLOCK/BOOL --&gt;
+      &lt;UNIT&gt;NA&lt;/UNIT&gt;
+      &lt;ACCESS&gt;RW&lt;/ACCESS&gt;                &lt;!-- RO→3xxxx 只读；RW→4xxxx 读写 --&gt;
+      &lt;MODBUS_ADDR&gt;40001&lt;/MODBUS_ADDR&gt;
+      &lt;REG_LEN&gt;1&lt;/REG_LEN&gt;               &lt;!-- STRING 按字节数；FLOAT32=2；UINT16=1 --&gt;
+      &lt;SetInfoName&gt;PROCESS&lt;/SetInfoName&gt; &lt;!-- STATIC / PROCESS / CONFIG --&gt;
+      &lt;DATA&gt;&lt;/DATA&gt;                      &lt;!-- 初值，可空 --&gt;
+      &lt;!-- 可选：EnumDefinitions / BitDefinitions，用 &lt;Item index=&quot;n&quot;&gt;含义&lt;/Item&gt; --&gt;
+    &lt;/NIICAAttribute&gt;
+  &lt;/NIICADEVICETypeDescription&gt;
+&lt;/NIICADEVICE&gt;
+</code></pre>
+<p>参考样例见程序目录下 <code>xml文件信息\附件2-XML文件示例\</code>（<code>SAMPLE-1/2/3.xml</code>、<code>压力变送器A.xml</code>）。</p>
+<hr />
+<h2 id="12-modbus"><a class="toclink" href="#12-modbus">12. Modbus 协议支持</a></h2>
+<table>
+<thead>
+<tr>
+<th>功能码</th>
+<th>说明</th>
+<th>数量上限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01 / 02</td>
+<td>读线圈 / 读离散输入</td>
+<td>2000 位</td>
+</tr>
+<tr>
+<td>03 / 04</td>
+<td>读保持寄存器 / 读输入寄存器</td>
+<td>125 个寄存器</td>
+</tr>
+<tr>
+<td>05</td>
+<td>写单个线圈（仅接受 0xFF00 / 0x0000）</td>
+<td>1</td>
+</tr>
+<tr>
+<td>06</td>
+<td>写单个寄存器</td>
+<td>1</td>
+</tr>
+<tr>
+<td>15</td>
+<td>写多个线圈</td>
+<td>1968 位</td>
+</tr>
+<tr>
+<td>16</td>
+<td>写多个寄存器</td>
+<td>123 个寄存器</td>
+</tr>
+</tbody>
+</table>
+<p>异常响应（功能码最高位置 1）：</p>
+<table>
+<thead>
+<tr>
+<th>异常码</th>
+<th>含义</th>
+<th>触发条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0x01</td>
+<td>非法功能码</td>
+<td>不支持的功能码</td>
+</tr>
+<tr>
+<td>0x02</td>
+<td>非法数据地址</td>
+<td>地址超出配置的内存范围 / 地址不在 XML 映射中</td>
+</tr>
+<tr>
+<td>0x03</td>
+<td>非法数据值</td>
+<td>数量为 0 或超过上表上限、FC05 写入值非法、FC15/16 字节数与数量不符</td>
+</tr>
+<tr>
+<td>0x04</td>
+<td>服务器故障</td>
+<td>内部处理异常</td>
+</tr>
+</tbody>
+</table>
+<p>TCP 层：支持半包、粘包（一次多个请求按序应答）、客户端重传与乱序保护；畸形报文只丢弃不崩连接、不回显。</p>
+<hr />
+<h2 id="13-v16-v11"><a class="toclink" href="#13-v16-v11">13. 与旧版（软件 v1.6 / 文档 v1.1）的行为差异</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>旧版</th>
+<th>本版</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动方式</td>
+<td><code>启动GUI.bat</code> / <code>run_gui.py</code> / 双击 exe</td>
+<td>打包版只双击 exe；源码方式仍可用 bat</td>
+</tr>
+<tr>
+<td>日志位置</td>
+<td>跟随当前工作目录（出现过两份日志）</td>
+<td>固定为程序所在目录</td>
+</tr>
+<tr>
+<td>日志大小</td>
+<td>永不轮转（实测 4 个月 593MB / 673 万行）</td>
+<td>20MB × 5 份轮转，总量 ≤ 100MB</td>
+</tr>
+<tr>
+<td>DHCP 续约失败</td>
+<td>每约 15 秒重发一次并打两行 WARNING，直到 T2</td>
+<td>指数退避（5s→最长 1 小时）+ 首次/每5分钟汇总</td>
+</tr>
+<tr>
+<td>无 DHCP 服务器</td>
+<td>固定每 10 秒广播 DISCOVER</td>
+<td>10s→…→300s 退避</td>
+</tr>
+<tr>
+<td>Modbus 异常响应</td>
+<td>不支持的功能码不回包、数量越界静默截断、非法地址有时错回 0x02</td>
+<td>按规范回 0x81/0x01、0x83/0x03、0x83/0x02；0x04 表示内部错误</td>
+</tr>
+<tr>
+<td>半包/粘包</td>
+<td>粘包只处理第一帧；半包会打断连接线程；DHCP 路径把半包原样回显</td>
+<td>统一分帧，全部正确处理</td>
+</tr>
+<tr>
+<td>停止静态设备</td>
+<td>只置标志位，端口要等下一个客户端连进来才释放</td>
+<td>立即断开连接并释放端口，可马上重启；端口被占用时启动会报错</td>
+</tr>
+<tr>
+<td>单独配置的寄存器</td>
+<td>设备停止再启动会丢</td>
+<td>每次启动后自动重放</td>
+</tr>
+<tr>
+<td>设备清单</td>
+<td>关掉程序即丢失</td>
+<td>退出自动保存 <code>devices.json</code>，启动可恢复</td>
+</tr>
+<tr>
+<td>日志级别</td>
+<td>固定 INFO/WARNING/ERROR</td>
+<td>增加 DEBUG（默认关）</td>
+</tr>
+<tr>
+<td>控制台窗口</td>
+<td>有黑窗口</td>
+<td>无（<code>console=False</code>）</td>
+</tr>
+<tr>
+<td>exe 文件名</td>
+<td><code>CMDBServerNEW4.exe</code> 之类，看不出软件版本</td>
+<td><code>CM941Sim_v&lt;版本&gt;.exe</code>，与标题栏、文件属性一致</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="14"><a class="toclink" href="#14">14. 常见问题</a></h2>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>原因与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静态IP设备启动失败</td>
+<td>端口被占用、IP 不属于本机可路由网段、或未以管理员运行（添加虚拟 IP 需要权限）。日志会明确记录"绑定端口失败"</td>
+</tr>
+<tr>
+<td>DHCP设备一直"未获取IP"</td>
+<td>① 网段内没有 DHCP 服务器（日志会给出退避重试记录）；② Npcap 未安装/被禁用；③ 未以管理员运行；④ 网卡选错</td>
+</tr>
+<tr>
+<td>客户端连不上 DHCP 虚拟设备</td>
+<td>客户端要与虚拟 IP 同网段；虚拟设备只在所选网卡上应答 ARP</td>
+</tr>
+<tr>
+<td>第 5 个连接连不上</td>
+<td>属正常限制：每台设备最多 4 路 TCP 连接</td>
+</tr>
+<tr>
+<td>收到异常码 0x03</td>
+<td>请求的数量越界（如一次读 200 个寄存器）或 FC05 写入值不是 0xFF00/0x0000</td>
+</tr>
+<tr>
+<td>日志文件不再无限增长</td>
+<td>本版按 20MB × 5 轮转；需要更长历史请定期备份</td>
+</tr>
+<tr>
+<td>界面日志框看不到很久以前的记录</td>
+<td>日志框只保留最近 2000 行，完整历史在 <code>cm941sim.log</code>（及 <code>.1</code>…<code>.5</code>）</td>
+</tr>
+<tr>
+<td>程序重启后设备还在</td>
+<td>本版会保存并询问恢复；不想要可在弹窗选"否"，或删除 <code>devices.json</code></td>
+</tr>
+<tr>
+<td>发包偶发失败</td>
+<td>日志会记录并在连续失败时尝试重建网卡句柄；若持续失败请检查 Npcap 或重启程序</td>
+</tr>
+<tr>
+<td>选错网卡</td>
+<td>确认后无法更改，需重启程序重新确认</td>
+</tr>
+</tbody>
+</table>
+        </div>
+    </div>
+</body>
+</html>

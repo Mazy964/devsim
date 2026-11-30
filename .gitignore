@@ -1,0 +1,36 @@
+# Rust build artifacts (all target dirs, including per-milestone ones)
+target*/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Runtime artifacts / state
+runs/
+logs/
+runstate/
+backups/
+.t29_backup/
+*.log
+panic.log
+
+# Runtime state files (leases, learned IPs) — never commit lab state
+*leases*.json
+*added_ips*.json
+
+# Packaged / large artifacts
+Release/
+pcap_smoke/
+*.pcap
+*.pcapng
+*.pkg
+*.pyz
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

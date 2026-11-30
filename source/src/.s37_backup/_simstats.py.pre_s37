@@ -1,0 +1,53 @@
+# -*- coding: utf-8 -*-
+# Extract the simulator's periodic stats as an ASCII table (the log itself is UTF-8).
+# 2026-09-20: 仿真器新日志行在**行尾**追加了 发送率/等待p50/p95/max/理论容量/预计等待
+# （见 CDHCPModbusServer._DelaySchedulerPool._stats_loop），本脚本一并导出；
+# 老日志（没有这些字段）照常解析，只是那几列留空。
+import io, re, sys
+P = sys.argv[1] if len(sys.argv) > 1 else r"Release\cm941sim.log"
+t = io.open(P, "rb").read().decode("utf-8", "replace").split("\n")
+out = io.open("analysis/_simstats.txt", "w", encoding="utf-8", newline="\n")
+rx = re.compile(r"\[(\d{4}-\d\d-\d\d [\d:]+)\]\s*延时响应统计:\s*分片=(\d+)\s*周期内发送=(\d+)\s*平均服务=([\d.]+)ms\s*队列=(\d+)\s*峰值=(\d+)\s*累计=(\d+)")
+# 行尾新增字段（2026-09-20 起才有）：等待 = 排队等待，不含人为 response_delay
+rnew = re.compile(r"发送率=([\d.]+)/s\s*等待p50=([\d.]+)ms\s*等待p95=([\d.]+)ms\s*等待max=([\d.]+)ms\s*理论容量=([\d.]+)/s\s*预计等待=([\d.]+)ms")
+# 2026-09-20 起行尾还追加了服务时间分位（可缺省：老日志没有）
+rsvc = re.compile(r"服务p50=([\d.]+)ms\s*服务p95=([\d.]+)ms\s*服务max=([\d.]+)ms")
+# 2026-09-20 起行尾还有进程体征（判退化是否累积型）
+rvit = re.compile(r"线程=(-?\d+)\s*句柄=(-?\d+)\s*内存=([\d.]+)MB")
+rs = re.compile(r"\[(\d{4}-\d\d-\d\d [\d:]+)\]\s*共享嗅探器统计.*?设备=(\d+)\s*分片=(\d+)/存活=(\d+)\s*workers=(\d+)\s*队列=(\d+)\s*tcp_seen=(\d+)\s*命中=(\d+)\s*入队=(\d+)\s*同步兜底=(\d+)\s*SYN优先=(\d+)\s*处理=(\d+)")
+rw = re.compile(r"\[(\d{4}-\d\d-\d\d [\d:]+)\]\s*WARNING:\s*(延时响应池.*)")
+r = r = None
+out.write("# 延时响应统计: ts | shards | sent_in_period | avg_service_ms | queue | peak | cumulative"
+          " || rate_per_s | wait_p50_ms | wait_p95_ms | wait_max_ms | capacity_per_s | expected_wait_ms || svc_p50_ms | svc_p95_ms | svc_max_ms || threads | handles | ws_mb\n")
+out.write("#   （|| 右侧 6 列是 2026-09-20 起新增；老日志为 '-'。判读：发送率≈理论容量 或 等待分位明显>0 = 池饱和，该轮不可比）\n")
+n = 0
+n_new = 0
+for l in t:
+    m = rx.search(l)
+    if m:
+        g = list(m.groups())
+        mn = rnew.search(l)
+        if mn:
+            g += list(mn.groups()); n_new += 1
+        else:
+            g += ['-'] * 6
+        ms2 = rsvc.search(l)
+        g += list(ms2.groups()) if ms2 else ['-'] * 3
+        mv = rvit.search(l)
+        g += list(mv.groups()) if mv else ['-'] * 3
+        out.write("%s\n" % " | ".join(g)); n += 1
+out.write("\n# 共享嗅探器统计: ts | devices | shards/alive | workers | queue | tcp_seen | hit | enq | sync_fallback | syn_prio | handled\n")
+for l in t:
+    m = rs.search(l)
+    if m:
+        g = m.groups()
+        out.write("%s | dev=%s | %s/%s | w=%s | q=%s | seen=%s | hit=%s | enq=%s | sync=%s | synprio=%s | done=%s\n" % g)
+out.write("\n# 延时池 WARNING（饱和 / 服务时间退化 —— 出现就说明这一轮的数据不可比）: ts | message\n")
+n_warn = 0
+for l in t:
+    m = rw.search(l)
+    if m:
+        out.write("%s | %s\n" % (m.group(1), m.group(2))); n_warn += 1
+out.write("\n# 统计行计数: delay=%d new_fields=%d warn=%d\n" % (n, n_new, n_warn))
+out.close()
+print("written analysis/_simstats.txt, delay-stat lines=%d (new_fields=%d, warn=%d)" % (n, n_new, n_warn))

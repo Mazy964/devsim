@@ -1,0 +1,2494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工作守则</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            line-height: 1.8;
+            color: #333;
+            background-color: #f9f9f9;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        h1, h2, h3, h4 {
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #2980b9;
+            text-align: center;
+            border-bottom: 3px solid #2980b9;
+        }
+
+        h2 {
+            font-size: 1.8em;
+        }
+
+        h3 {
+            font-size: 1.4em;
+            border-bottom: 1px solid #bdc3c7;
+        }
+
+        p {
+            margin: 15px 0;
+            text-indent: 2em;
+        }
+
+        ul, ol {
+            margin: 15px 0 15px 30px;
+        }
+
+        li {
+            margin: 5px 0;
+        }
+
+        /* 目录样式 */
+        .toc-container {
+            background-color: #ecf0f1;
+            border-left: 5px solid #3498db;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .toc-container h2 {
+            color: #2c3e50;
+            font-size: 1.5em;
+            border-bottom: none;
+            margin-top: 0;
+        }
+
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+
+        .toc li {
+            margin: 8px 0;
+            padding-left: 10px;
+        }
+
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .toc a:hover {
+            color: #e74c3c;
+            text-decoration: underline;
+        }
+
+        .toc ul ul {
+            padding-left: 25px;
+        }
+
+        /* 代码块样式 */
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "Courier New", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+
+        /* 表格样式 */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        th, td {
+            border: 1px solid #bdc3c7;
+            padding: 12px;
+            text-align: left;
+            text-indent: 0;
+        }
+
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+
+        tr:nth-child(even) {
+            background-color: #ecf0f1;
+        }
+
+        tr:hover {
+            background-color: #d5dbdb;
+        }
+
+        /* 强调样式 */
+        strong {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        em {
+            font-style: italic;
+            color: #8e44ad;
+        }
+
+        /* 锚点偏移，防止被导航栏遮挡 */
+        [id] {
+            scroll-margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>工作守则</h1>
+
+        <!-- 目录 -->
+        
+
+        <!-- 主要内容 -->
+        <div class="content">
+            <h1 id="cm941sim"><a class="toclink" href="#cm941sim">CM941Sim 工作守则</a></h1>
+<blockquote>
+<p>本文档规定了CM941Sim项目的核心开发规范，所有后续修改必须严格遵守本守则。</p>
+</blockquote>
+<hr />
+<h2 id="1"><a class="toclink" href="#1">1. 设备类型规范</a></h2>
+<h3 id="11"><a class="toclink" href="#11">1.1 设备类型分类</a></h3>
+<p>系统支持两种设备类型：<br />
+- <strong>静态IP设备</strong>（DeviceType.STATIC_IP）：使用固定IP地址和端口的ModbusTCP从站<br />
+- <strong>DHCP设备</strong>（DeviceType.DHCP）：通过DHCP自动获取IP的虚拟ModbusTCP从站</p>
+<h3 id="12"><a class="toclink" href="#12">1.2 设备标识规则</a></h3>
+<ul>
+<li><strong>静态IP设备ID格式</strong>：<code>{addr}:{port}</code>，例如：<code>192.168.1.100:502</code></li>
+<li><strong>DHCP设备ID格式</strong>：<code>{interface}:{mac}:{port}</code>，例如：<code>以太网:00:00:5E:00:53:01:502</code></li>
+</ul>
+<hr />
+<h2 id="2"><a class="toclink" href="#2">2. 批量创建设备规范</a></h2>
+<h3 id="21"><a class="toclink" href="#21">2.1 创建模式</a></h3>
+<p>系统必须支持以下3种批量创建模式，严格按照CMSmanager.py中main函数的逻辑实现：</p>
+<h4 id="1ip"><a class="toclink" href="#1ip">模式1：同IP连续端口号</a></h4>
+<ul>
+<li>同一个IP地址创建多个设备</li>
+<li>端口从起始端口开始连续递增</li>
+<li>适用于单机多设备场景</li>
+<li>所有设备使用静态IP类型</li>
+<li><strong>内存配置</strong>：创建时可通过Notebook分页界面配置4种内存类型</li>
+</ul>
+<h4 id="2ip"><a class="toclink" href="#2ip">模式2：连续IP地址</a></h4>
+<ul>
+<li>创建多个设备，使用连续的IP地址</li>
+<li>IP地址最后一字节连续递增（确保在2-254范围内）</li>
+<li>端口配置支持两种方式：</li>
+<li><strong>动态端口</strong>：端口 = 50000 + IP尾号</li>
+<li><strong>固定端口</strong>：所有设备使用相同端口</li>
+<li>所有设备使用静态IP类型</li>
+<li><strong>内存配置</strong>：创建时可通过Notebook分页界面配置4种内存类型</li>
+</ul>
+<h4 id="3xmldhcp"><a class="toclink" href="#3xmldhcp">模式3：从XML模板创建DHCP设备</a></h4>
+<ul>
+<li>根据XML模板批量创建DHCP设备</li>
+<li>每个设备自动生成唯一的MAC地址</li>
+<li>所有DHCP设备使用固定端口502进行ModbusTCP通信</li>
+<li><strong>关键要求</strong>：设备内存配置必须严格按照XML文件要求生成</li>
+<li><strong>内存配置</strong>：禁止手动配置，完全从XML文件读取</li>
+</ul>
+<h3 id="22"><a class="toclink" href="#22">2.2 创建流程规范</a></h3>
+<p>所有创建模式必须遵循以下流程：<br />
+1. 用户输入参数（IP、端口、数量等）<br />
+2. 显示确认对话框（二次确认）<br />
+3. 检查参数有效性<br />
+4. 检查设备是否已存在<br />
+5. 创建设备对象并添加到设备列表<br />
+6. 记录操作日志</p>
+<hr />
+<h2 id="3"><a class="toclink" href="#3">3. 内存配置规范</a></h2>
+<h3 id="31"><a class="toclink" href="#31">3.1 内存类型</a></h3>
+<p>系统必须支持4种Modbus内存类型：<br />
+- <strong>COILS</strong>（线圈）：地址范围 00001-09999，布尔类型（0或1）<br />
+- <strong>DISINPUT</strong>（离散输入）：地址范围 10001-19999，布尔类型（0或1）<br />
+- <strong>HOLDREG</strong>（保持寄存器）：地址范围 40001-49999，数值类型（每个寄存器2字节）<br />
+- <strong>INPUTREG</strong>（输入寄存器）：地址范围 30001-39999，数值类型（每个寄存器2字节）</p>
+<h3 id="32"><a class="toclink" href="#32">3.2 布尔量寄存器规范</a></h3>
+<ul>
+<li><strong>COILS</strong>和<strong>DISINPUT</strong>类型的寄存器只能存储0或1</li>
+<li>禁止使用0xFF或其他非0/1值</li>
+<li>内存初始化时，线圈和离散输入必须设置为0或1</li>
+<li>读写操作时必须进行位掩码操作：<code>value &amp; 0x01</code></li>
+<li><strong>初始值（非XML设备）</strong>：1个布尔量寄存器的初始值默认为1</li>
+<li><strong>初始值（XML设备）</strong>：1个布尔量寄存器的初始值默认为0</li>
+</ul>
+<h3 id="33"><a class="toclink" href="#33">3.3 寄存器值变化模式</a></h3>
+<p>每个寄存器支持以下3种变化模式：<br />
+- <strong>fixed</strong>（固定值）：保持固定值不变<br />
+- <strong>increment</strong>（递增）：每次访问自动递增<br />
+- <strong>random</strong>（随机）：返回随机值</p>
+<p><strong>GUI界面中文显示</strong>：在GUI界面中，寄存器值变化模式必须使用中文显示：<br />
+- fixed → "固定值"<br />
+- increment → "递增"<br />
+- random → "随机"</p>
+<h3 id="34"><a class="toclink" href="#34">3.4 保持寄存器和输入寄存器规范</a></h3>
+<ul>
+<li><strong>HOLDREG</strong>（保持寄存器）：地址范围 40001-49999，数值类型（每个寄存器2字节）</li>
+<li><strong>INPUTREG</strong>（输入寄存器）：地址范围 30001-39999，数值类型（每个寄存器2字节）</li>
+<li><strong>字节序</strong>：ModbusTCP通信默认大端字节序和字序</li>
+<li>每个寄存器2字节，使用大端序存储</li>
+<li>值136打包为：<code>struct.pack('&gt;H', 136)</code> → <code>b'\x00\x88'</code></li>
+<li><strong>初始值（非XML设备）</strong>：1个保持寄存器或输入寄存器的初始值默认为136</li>
+<li>初始值使用大端序字节打包：<code>struct.pack('&gt;H', 136)</code></li>
+<li><strong>初始值（XML设备）</strong>：1个保持寄存器或输入寄存器的初始值默认为0</li>
+<li>初始值使用大端序字节打包：<code>struct.pack('&gt;H', 0)</code></li>
+</ul>
+<p><strong>初始化流程保证：</strong><br />
+- XML设备初始化时，流程必须保证先调用 <code>_calculate_memory_from_xml</code>，再调用 <code>_init_device_memory</code><br />
+- 创建设备时：调用 <code>_init_device_memory(device)</code>，该方法内部会先计算XML配置再初始化内存<br />
+- 启动设备时：直接使用已初始化的 <code>device.device_memory</code>，不重新创建内存<br />
+- <strong>确保：</strong> XML设备所有寄存器先初始化为0，再应用XML的DATA值</p>
+<h3 id="35"><a class="toclink" href="#35">3.5 内存配置数据结构</a></h3>
+<pre><code class="language-python">memory_config = {
+    MemoryType.COILS: {'count': 数量, 'mode': 'fixed/increment/random', 'value': 初始值},
+    MemoryType.DISINPUT: {'count': 数量, 'mode': 'fixed/increment/random', 'value': 初始值},
+    MemoryType.HOLDREG: {'count': 数量, 'mode': 'fixed/increment/random', 'value': 初始值},
+    MemoryType.INPUTREG: {'count': 数量, 'mode': 'fixed/increment/random', 'value': 初始值}
+}
+</code></pre>
+<h3 id="36-ip"><a class="toclink" href="#36-ip">3.6 创建设备时的内存配置规范（静态IP设备）</a></h3>
+<h4 id="361"><a class="toclink" href="#361">3.6.1 配置界面要求</a></h4>
+<ul>
+<li><strong>模式1和模式2</strong>：创建设备时必须显示内存配置界面</li>
+<li><strong>模式3</strong>：隐藏内存配置界面，完全从XML文件读取</li>
+<li><strong>界面布局</strong>：使用Notebook分页显示，4个标签页按以下顺序排列：<br />
+  1. 线圈<br />
+  2. 离散输入<br />
+  3. 输入寄存器<br />
+  4. 保持寄存器</li>
+</ul>
+<h4 id="362"><a class="toclink" href="#362">3.6.2 配置参数规范</a></h4>
+<p>每个内存类型可独立配置以下参数：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>说明</th>
+<th>默认值</th>
+<th>限制</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>数量</strong></td>
+<td>寄存器数量</td>
+<td>10</td>
+<td>1-2048</td>
+<td>所有类型统一默认10</td>
+</tr>
+<tr>
+<td><strong>变化模式</strong></td>
+<td>寄存器值变化方式</td>
+<td>固定值</td>
+<td>固定值/递增/随机</td>
+<td>中文显示</td>
+</tr>
+<tr>
+<td><strong>初始值</strong></td>
+<td>固定值模式的初始值</td>
+<td>见下表</td>
+<td>根据类型限制</td>
+<td>仅在"固定值"模式下可编辑</td>
+</tr>
+</tbody>
+</table>
+<h4 id="363"><a class="toclink" href="#363">3.6.3 初始值默认值</a></h4>
+<table>
+<thead>
+<tr>
+<th>内存类型</th>
+<th>默认初始值</th>
+<th>限制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>COILS</td>
+<td>1</td>
+<td>仅允许0或1</td>
+</tr>
+<tr>
+<td>DISINPUT</td>
+<td>1</td>
+<td>仅允许0或1</td>
+</tr>
+<tr>
+<td>HOLDREG</td>
+<td>136</td>
+<td>0-65535</td>
+</tr>
+<tr>
+<td>INPUTREG</td>
+<td>136</td>
+<td>0-65535</td>
+</tr>
+</tbody>
+</table>
+<h4 id="364"><a class="toclink" href="#364">3.6.4 界面交互规则</a></h4>
+<ol>
+<li>
+<p><strong>变化模式切换</strong>：<br />
+   - 选择"固定值"时，初始值输入框可编辑<br />
+   - 选择"递增"或"随机"时，初始值输入框禁用（灰色）</p>
+</li>
+<li>
+<p><strong>输入验证</strong>：<br />
+   - 数量必须在1-2048之间<br />
+   - COILS/DISINPUT初始值只能是0或1<br />
+   - HOLDREG/INPUTREG初始值必须在0-65535之间</p>
+</li>
+<li>
+<p><strong>恢复默认值</strong>：<br />
+   - 提供"恢复默认值"按钮<br />
+   - 点击后所有配置恢复为默认值</p>
+</li>
+</ol>
+<h4 id="365"><a class="toclink" href="#365">3.6.5 批量创建规则</a></h4>
+<ul>
+<li>批量创建多个设备时，所有设备使用相同的内存配置</li>
+<li>确认对话框必须显示完整的内存配置信息</li>
+</ul>
+<hr />
+<h2 id="4-xml"><a class="toclink" href="#4-xml">4. XML配置规范</a></h2>
+<h3 id="41-xml"><a class="toclink" href="#41-xml">4.1 XML导入内存计算（核心要求）</a></h3>
+<p><strong>重要</strong>：从XML文件导入的设备，其寄存器数量和类型必须严格按照XML文件中的<code>MODBUS_ADDR</code>和<code>REG_LEN</code>计算，使用地址映射机制支持非连续地址。</p>
+<h4 id="_calculate_memory_from_xml"><a class="toclink" href="#_calculate_memory_from_xml">计算逻辑（实现于<code>_calculate_memory_from_xml</code>方法）</a></h4>
+<ol>
+<li>遍历XML配置中的所有属性（attributes）</li>
+<li>根据每个属性的<code>modbus_addr</code>确定内存类型：<br />
+   - 00001-09999 → COILS<br />
+   - 10001-19999 → DISINPUT<br />
+   - 30001-39999 → INPUTREG<br />
+   - 40001-49999 → HOLDREG</li>
+<li>收集每个内存类型实际使用的所有Modbus地址：<br />
+   - 对于每个属性，计算其占用的所有地址：<code>modbus_addr, modbus_addr+1, ..., modbus_addr+reg_len-1</code><br />
+   - 将所有地址添加到对应内存类型的地址列表中</li>
+<li>去重并排序地址列表</li>
+<li>计算实际使用的寄存器数量：<code>count = len(addresses)</code></li>
+<li>创建地址映射：<br />
+   - <code>address_map</code>：索引 → Modbus地址，例如 <code>{0: 30001, 1: 30002, 2: 31003, ...}</code><br />
+   - <code>reverse_map</code>：Modbus地址 → 索引，例如 <code>{30001: 0, 30002: 1, 31003: 2, ...}</code></li>
+<li>确保每种内存类型至少有1个寄存器（如果没有该类型的寄存器，则不分配内存）</li>
+</ol>
+<p><strong>内存分配策略</strong>：<br />
+- 使用连续内存（从0开始的索引）存储实际使用的寄存器<br />
+- 通过地址映射实现Modbus地址到内存索引的转换<br />
+- 节省内存：只分配实际使用的寄存器数量，而不是从1分配到最大地址</p>
+<h4 id="xml"><a class="toclink" href="#xml">XML示例</a></h4>
+<pre><code class="language-xml">&lt;NIICAAttribute&gt;
+    &lt;TAG&gt;PV_OUT&lt;/TAG&gt;
+    &lt;MODBUS_ADDR&gt;30001&lt;/MODBUS_ADDR&gt;
+    &lt;REG_LEN&gt;2&lt;/REG_LEN&gt;
+    &lt;DATA&gt;10.5&lt;/DATA&gt;
+&lt;/NIICAAttribute&gt;
+</code></pre>
+<ul>
+<li>modbus_addr = 30001（INPUTREG）</li>
+<li>reg_len = 2（占用2个寄存器）</li>
+<li>地址列表：[30001, 30002]</li>
+<li>INPUTREG的count = 2（实际使用的寄存器数量）</li>
+<li>内存分配：2个寄存器（4字节），索引0和1</li>
+<li>地址映射：<code>address_map = {0: 30001, 1: 30002}</code>, <code>reverse_map = {30001: 0, 30002: 1}</code></li>
+</ul>
+<h3 id="42-xml"><a class="toclink" href="#42-xml">4.2 XML文件结构</a></h3>
+<ul>
+<li>根节点：<code>&lt;NIICADEVICE&gt;</code></li>
+<li>文件头：<code>&lt;NIICAFileHeader&gt;</code>，包含version、revison、Creator</li>
+<li>设备描述：<code>&lt;NIICADEVICETypeDescription&gt;</code>，包含多个<code>&lt;NIICAAttribute&gt;</code></li>
+<li>属性节点：<code>&lt;NIICAAttribute&gt;</code>，包含：</li>
+<li>AttrID：属性ID</li>
+<li>TAG：标签名称</li>
+<li>AttrDescription：描述</li>
+<li>DATATYPE：数据类型（STRING、FLOAT32、UINT16、UINT16-ENUM等）</li>
+<li>UNIT：单位</li>
+<li>ACCESS：访问权限（RO/RW）</li>
+<li>MODBUS_ADDR：Modbus地址</li>
+<li>REG_LEN：寄存器长度</li>
+<li>SetInfoName：设置信息名称（STATIC、CONFIG、PROCESS）</li>
+<li>DATA：数据值</li>
+<li>EnumDefinitions：枚举定义（可选）</li>
+</ul>
+<h3 id="43-niica"><a class="toclink" href="#43-niica">4.3 NIICA设备信息模型规范（核心规范）</a></h3>
+<p>本规范基于《附件1-仪表信息模型模板.xlsx》和《附件2-XML文件示例》，定义了工业仪表设备的XML配置标准格式。</p>
+<h4 id="431-xml"><a class="toclink" href="#431-xml">4.3.1 XML文件整体结构</a></h4>
+<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;NIICADEVICE&gt;
+    &lt;NIICAFileHeader&gt;
+        &lt;version&gt;1.0&lt;/version&gt;
+        &lt;revison&gt;1.0&lt;/revison&gt;
+        &lt;Creator&gt;NIICA&lt;/Creator&gt;
+    &lt;/NIICAFileHeader&gt;
+    &lt;NIICADEVICETypeDescription&gt;
+        &lt;NIICAAttribute&gt;
+            &lt;!-- 属性定义 --&gt;
+        &lt;/NIICAAttribute&gt;
+        &lt;!-- 多个NIICAAttribute节点 --&gt;
+    &lt;/NIICADEVICETypeDescription&gt;
+&lt;/NIICADEVICE&gt;
+</code></pre>
+<p><strong>根节点说明：</strong><br />
+- <code>&lt;NIICADEVICE&gt;</code>：设备根节点<br />
+- <code>&lt;NIICAFileHeader&gt;</code>：文件头，包含版本信息<br />
+- <code>&lt;NIICADEVICETypeDescription&gt;</code>：设备类型描述，包含所有属性</p>
+<h4 id="432-niicaattribute"><a class="toclink" href="#432-niicaattribute">4.3.2 NIICAAttribute节点结构</a></h4>
+<p>每个<code>NIICAAttribute</code>节点定义一个设备属性，包含以下标准字段：</p>
+<table>
+<thead>
+<tr>
+<th>字段名</th>
+<th>说明</th>
+<th>数据类型</th>
+<th>必填</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AttrID</strong></td>
+<td>属性ID（数字）</td>
+<td>数字</td>
+<td>✅</td>
+<td>1, 2, 3...</td>
+</tr>
+<tr>
+<td><strong>TAG</strong></td>
+<td>标签名称（唯一标识）</td>
+<td>字符串</td>
+<td>✅</td>
+<td>PV_OUT, DEVICE_TYPE_ID</td>
+</tr>
+<tr>
+<td><strong>AttrDescription</strong></td>
+<td>属性描述（中文）</td>
+<td>字符串</td>
+<td>✅</td>
+<td>输出1过程测量值</td>
+</tr>
+<tr>
+<td><strong>DATATYPE</strong></td>
+<td>数据类型</td>
+<td>枚举</td>
+<td>✅</td>
+<td>FLOAT32, STRING, UINT16-ENUM</td>
+</tr>
+<tr>
+<td><strong>UNIT</strong></td>
+<td>单位</td>
+<td>字符串</td>
+<td>❌</td>
+<td>mm, kpa, ℃, NA</td>
+</tr>
+<tr>
+<td><strong>ACCESS</strong></td>
+<td>访问权限</td>
+<td>枚举</td>
+<td>✅</td>
+<td>RO（只读）, RW（读写）</td>
+</tr>
+<tr>
+<td><strong>MODBUS_ADDR</strong></td>
+<td>Modbus寄存器地址</td>
+<td>数字</td>
+<td>✅</td>
+<td>30001, 40001</td>
+</tr>
+<tr>
+<td><strong>REG_LEN</strong></td>
+<td>寄存器长度（寄存器个数）</td>
+<td>数字</td>
+<td>✅</td>
+<td>1, 2, 16...</td>
+</tr>
+<tr>
+<td><strong>SetInfoName</strong></td>
+<td>信息集名称</td>
+<td>枚举</td>
+<td>✅</td>
+<td>PROCESS, STATIC, CONFIG</td>
+</tr>
+<tr>
+<td><strong>DATA</strong></td>
+<td>数据值</td>
+<td>可变</td>
+<td>❌</td>
+<td>具体数值或空字符串</td>
+</tr>
+<tr>
+<td><strong>EnumDefinitions</strong></td>
+<td>枚举定义（可选）</td>
+<td>列表</td>
+<td>❌</td>
+<td>见下方示例</td>
+</tr>
+<tr>
+<td><strong>BitDefinitions</strong></td>
+<td>位定义（可选）</td>
+<td>列表</td>
+<td>❌</td>
+<td>见下方示例</td>
+</tr>
+</tbody>
+</table>
+<p><strong>完整示例：</strong></p>
+<pre><code class="language-xml">&lt;NIICAAttribute&gt;
+    &lt;AttrID&gt;1&lt;/AttrID&gt;
+    &lt;TAG&gt;PV_OUT&lt;/TAG&gt;
+    &lt;AttrDescription&gt;输出1过程测量值&lt;/AttrDescription&gt;
+    &lt;DATATYPE&gt;FLOAT32&lt;/DATATYPE&gt;
+    &lt;UNIT&gt;mm&lt;/UNIT&gt;
+    &lt;ACCESS&gt;RO&lt;/ACCESS&gt;
+    &lt;MODBUS_ADDR&gt;30001&lt;/MODBUS_ADDR&gt;
+    &lt;REG_LEN&gt;2&lt;/REG_LEN&gt;
+    &lt;SetInfoName&gt;PROCESS&lt;/SetInfoName&gt;
+    &lt;DATA&gt;&lt;/DATA&gt;
+&lt;/NIICAAttribute&gt;
+
+&lt;!-- 带枚举定义的示例 --&gt;
+&lt;NIICAAttribute&gt;
+    &lt;AttrID&gt;2&lt;/AttrID&gt;
+    &lt;TAG&gt;SIMULATE_STATUS&lt;/TAG&gt;
+    &lt;AttrDescription&gt;仿真状态&lt;/AttrDescription&gt;
+    &lt;DATATYPE&gt;UINT16-ENUM&lt;/DATATYPE&gt;
+    &lt;UNIT&gt;NA&lt;/UNIT&gt;
+    &lt;ACCESS&gt;RW&lt;/ACCESS&gt;
+    &lt;MODBUS_ADDR&gt;40092&lt;/MODBUS_ADDR&gt;
+    &lt;REG_LEN&gt;1&lt;/REG_LEN&gt;
+    &lt;SetInfoName&gt;CONFIG&lt;/SetInfoName&gt;
+    &lt;DATA&gt;&lt;/DATA&gt;
+    &lt;EnumDefinitions&gt;
+        &lt;Item index=&quot;0&quot;&gt;正常状态&lt;/Item&gt;
+        &lt;Item index=&quot;1&quot;&gt;仿真状态&lt;/Item&gt;
+    &lt;/EnumDefinitions&gt;
+&lt;/NIICAAttribute&gt;
+
+&lt;!-- 带位定义的示例 --&gt;
+&lt;NIICAAttribute&gt;
+    &lt;AttrID&gt;3&lt;/AttrID&gt;
+    &lt;TAG&gt;ALARMS&lt;/TAG&gt;
+    &lt;AttrDescription&gt;报警位&lt;/AttrDescription&gt;
+    &lt;DATATYPE&gt;UINT16-BIT&lt;/DATATYPE&gt;
+    &lt;UNIT&gt;NA&lt;/UNIT&gt;
+    &lt;ACCESS&gt;RO&lt;/ACCESS&gt;
+    &lt;MODBUS_ADDR&gt;40093&lt;/MODBUS_ADDR&gt;
+    &lt;REG_LEN&gt;1&lt;/REG_LEN&gt;
+    &lt;SetInfoName&gt;PROCESS&lt;/SetInfoName&gt;
+    &lt;DATA&gt;&lt;/DATA&gt;
+    &lt;BitDefinitions&gt;
+        &lt;Item index=&quot;0&quot;&gt;风速高报警&lt;/Item&gt;
+        &lt;Item index=&quot;1&quot;&gt;温度高报警&lt;/Item&gt;
+    &lt;/BitDefinitions&gt;
+&lt;/NIICAAttribute&gt;
+</code></pre>
+<h4 id="433-datatype"><a class="toclink" href="#433-datatype">4.3.3 数据类型（DATATYPE）分类</a></h4>
+<table>
+<thead>
+<tr>
+<th>数据类型</th>
+<th>说明</th>
+<th>寄存器长度</th>
+<th>典型应用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>FLOAT32</strong></td>
+<td>32位浮点数</td>
+<td>2个寄存器（4字节）</td>
+<td>测量值、温度、湿度、压力</td>
+</tr>
+<tr>
+<td><strong>STRING</strong></td>
+<td>字符串</td>
+<td>根据REG_LEN确定（每个字符1字节）</td>
+<td>设备类型、名称、序列号</td>
+</tr>
+<tr>
+<td><strong>UINT16</strong></td>
+<td>16位无符号整数</td>
+<td>1个寄存器（2字节）</td>
+<td>寄存器长度、状态码</td>
+</tr>
+<tr>
+<td><strong>UINT16-ENUM</strong></td>
+<td>枚举类型</td>
+<td>1个寄存器（2字节）</td>
+<td>状态、模式、报警级别</td>
+</tr>
+<tr>
+<td><strong>UINT16-BIT</strong></td>
+<td>位类型</td>
+<td>1个寄存器（2字节）</td>
+<td>多个报警位、状态位</td>
+</tr>
+<tr>
+<td><strong>DATABLOCK</strong></td>
+<td>数据块</td>
+<td>根据REG_LEN确定</td>
+<td>组合数据、传感器数据块</td>
+</tr>
+</tbody>
+</table>
+<p><strong>注意事项：</strong><br />
+- FLOAT32占用2个寄存器（4字节），大端序存储<br />
+- STRING的REG_LEN表示字符数，每个字符1字节<br />
+- ENUM和BIT类型需要配合EnumDefinitions或BitDefinitions使用<br />
+- DATABLOCK用于组合多个相关数据</p>
+<h4 id="434-access"><a class="toclink" href="#434-access">4.3.4 访问权限（ACCESS）分类</a></h4>
+<table>
+<thead>
+<tr>
+<th>权限类型</th>
+<th>说明</th>
+<th>Modbus地址</th>
+<th>典型字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>RO</strong></td>
+<td>Read Only（只读）</td>
+<td>30001-39999</td>
+<td>测量值、状态、静态信息、报警</td>
+</tr>
+<tr>
+<td><strong>RW</strong></td>
+<td>Read Write（读写）</td>
+<td>40001-49999</td>
+<td>配置参数、可设置值、模式切换</td>
+</tr>
+</tbody>
+</table>
+<p><strong>规则：</strong><br />
+- 只读数据必须使用输入寄存器（3xxxx地址）<br />
+- 读写数据必须使用保持寄存器（4xxxx地址）<br />
+- 严禁在RO字段中写入数据<br />
+- RW字段可用于读取和写入</p>
+<h4 id="435-setinfoname"><a class="toclink" href="#435-setinfoname">4.3.5 信息集（SetInfoName）分类</a></h4>
+<table>
+<thead>
+<tr>
+<th>信息集</th>
+<th>说明</th>
+<th>典型字段</th>
+<th>特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>STATIC</strong></td>
+<td>静态信息</td>
+<td>DEVICE_TYPE_ID, DEVICE_MAN_NAME, SER_NUM, HW_REV, SW_REV</td>
+<td>设备出厂后不变</td>
+</tr>
+<tr>
+<td><strong>PROCESS</strong></td>
+<td>过程数据</td>
+<td>PV_OUT, PV_OUT_STATUS, TEMPERATURE, HUMIDITY, ALARMS</td>
+<td>实时测量值和状态</td>
+</tr>
+<tr>
+<td><strong>CONFIG</strong></td>
+<td>配置参数</td>
+<td>TAG_NAME, INSTAL_DATE, SERVICE, LOCATION, RANGE_UPPER</td>
+<td>可由用户配置的参数</td>
+</tr>
+</tbody>
+</table>
+<p><strong>应用场景：</strong><br />
+- STATIC：设备初始化时设置，之后不再修改<br />
+- PROCESS：根据传感器数据或业务逻辑实时更新<br />
+- CONFIG：支持用户通过Modbus命令修改</p>
+<h4 id="436-modbus"><a class="toclink" href="#436-modbus">4.3.6 Modbus地址规范</a></h4>
+<table>
+<thead>
+<tr>
+<th>地址范围</th>
+<th>寄存器类型</th>
+<th>访问权限</th>
+<th>内存类型</th>
+<th>字节计算</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>00001-09999</strong></td>
+<td>线圈</td>
+<td>RW</td>
+<td>COILS</td>
+<td>1个线圈 = 1字节</td>
+</tr>
+<tr>
+<td><strong>10001-19999</strong></td>
+<td>离散输入</td>
+<td>RO</td>
+<td>DISINPUT</td>
+<td>1个离散输入 = 1字节</td>
+</tr>
+<tr>
+<td><strong>30001-39999</strong></td>
+<td>输入寄存器</td>
+<td>RO</td>
+<td>INPUTREG</td>
+<td>1个寄存器 = 2字节</td>
+</tr>
+<tr>
+<td><strong>40001-49999</strong></td>
+<td>保持寄存器</td>
+<td>RW</td>
+<td>HOLDREG</td>
+<td>1个寄存器 = 2字节</td>
+</tr>
+</tbody>
+</table>
+<p><strong>地址到内存偏移计算：</strong><br />
+- 线圈（00001-09999）：offset = modbus_addr - 1<br />
+- 离散输入（10001-19999）：offset = modbus_addr - 10001<br />
+- 输入寄存器（30001-39999）：offset = (modbus_addr - 30001) × 2<br />
+- 保持寄存器（40001-49999）：offset = (modbus_addr - 40001) × 2</p>
+<p><strong>示例：</strong><br />
+- MODBUS_ADDR=30001, REG_LEN=2 → INPUTREG内存偏移0-3字节<br />
+- MODBUS_ADDR=40001, REG_LEN=2 → HOLDREG内存偏移0-3字节</p>
+<h4 id="437"><a class="toclink" href="#437">4.3.7 寄存器数量计算规则（关键）</a></h4>
+<p><strong>原则：使用地址映射机制，只分配实际使用的寄存器数量</strong></p>
+<p><strong>计算步骤：</strong><br />
+1. 遍历XML配置中的所有NIICAAttribute<br />
+2. 提取每个属性的<code>modbus_addr</code>和<code>reg_len</code><br />
+3. 收集每个内存类型实际使用的所有Modbus地址：<br />
+   - 对于每个属性，计算其占用的所有地址：<code>modbus_addr, modbus_addr+1, ..., modbus_addr+reg_len-1</code><br />
+   - 将所有地址添加到对应内存类型的地址列表中<br />
+4. 去重并排序地址列表<br />
+5. 计算实际使用的寄存器数量：<code>count = len(addresses)</code><br />
+6. 创建地址映射：<br />
+   - <code>address_map</code>：索引 → Modbus地址，用于显示<br />
+   - <code>reverse_map</code>：Modbus地址 → 索引，用于查找<br />
+7. 确保每种内存类型至少有1个寄存器（如果没有该类型的寄存器，则不分配内存）</p>
+<p><strong>实现示例：</strong></p>
+<pre><code class="language-python">def _calculate_memory_from_xml(xml_config):
+    memory_config = {
+        MemoryType.COILS: {'count': 0, 'mode': 'fixed', 'value': 0, 'addresses': [], 'address_map': {}, 'reverse_map': {}},
+        MemoryType.DISINPUT: {'count': 0, 'mode': 'fixed', 'value': 0, 'addresses': [], 'address_map': {}, 'reverse_map': {}},
+        MemoryType.HOLDREG: {'count': 0, 'mode': 'fixed', 'value': 0, 'addresses': [], 'address_map': {}, 'reverse_map': {}},
+        MemoryType.INPUTREG: {'count': 0, 'mode': 'fixed', 'value': 0, 'addresses': [], 'address_map': {}, 'reverse_map': {}}
+    }
+
+    attributes = xml_config.get('attributes', [])
+
+    # 收集每个内存类型实际使用的所有寄存器地址
+    for attr in attributes:
+        modbus_addr = attr['modbus_addr']
+        reg_len = attr['reg_len']
+
+        # 根据Modbus地址范围确定内存类型
+        if 1 &lt;= modbus_addr &lt;= 9999:
+            memory_type = MemoryType.COILS
+        elif 10001 &lt;= modbus_addr &lt;= 19999:
+            memory_type = MemoryType.DISINPUT
+        elif 30001 &lt;= modbus_addr &lt;= 39999:
+            memory_type = MemoryType.INPUTREG
+        elif 40001 &lt;= modbus_addr &lt;= 49999:
+            memory_type = MemoryType.HOLDREG
+        else:
+            continue
+
+        # 收集该属性占用的所有地址
+        for i in range(reg_len):
+            memory_config[memory_type]['addresses'].append(modbus_addr + i)
+
+    # 对每个内存类型处理地址映射
+    for mem_type in memory_config:
+        addresses = memory_config[mem_type]['addresses']
+
+        if addresses:
+            # 去重并排序
+            addresses = sorted(list(set(addresses)))
+            memory_config[mem_type]['addresses'] = addresses
+
+            # 计算实际定义的寄存器数量作为count
+            memory_config[mem_type]['count'] = len(addresses)
+
+            # 创建地址映射
+            memory_config[mem_type]['address_map'] = {i: addr for i, addr in enumerate(addresses)}
+            memory_config[mem_type]['reverse_map'] = {addr: i for i, addr in enumerate(addresses)}
+        else:
+            # 没有该类型的寄存器
+            memory_config[mem_type]['count'] = 0
+            memory_config[mem_type]['addresses'] = []
+            memory_config[mem_type]['address_map'] = {}
+            memory_config[mem_type]['reverse_map'] = {}
+
+    return memory_config
+</code></pre>
+<p><strong>计算示例：</strong></p>
+<p>XML包含以下属性：</p>
+<pre><code class="language-xml">&lt;AttrID&gt;1&lt;/AttrID&gt;
+&lt;MODBUS_ADDR&gt;30001&lt;/MODBUS_ADDR&gt;
+&lt;REG_LEN&gt;2&lt;/REG_LEN&gt;  &lt;!-- 地址：30001, 30002 --&gt;
+
+&lt;AttrID&gt;2&lt;/AttrID&gt;
+&lt;MODBUS_ADDR&gt;30003&lt;/MODBUS_ADDR&gt;
+&lt;REG_LEN&gt;1&lt;/REG_LEN&gt;  &lt;!-- 地址：30003 --&gt;
+
+&lt;AttrID&gt;3&lt;/AttrID&gt;
+&lt;MODBUS_ADDR&gt;31003&lt;/MODBUS_ADDR&gt;
+&lt;REG_LEN&gt;16&lt;/REG_LEN&gt; &lt;!-- 地址：31003-31018 --&gt;
+
+&lt;AttrID&gt;4&lt;/AttrID&gt;
+&lt;MODBUS_ADDR&gt;40001&lt;/MODBUS_ADDR&gt;
+&lt;REG_LEN&gt;16&lt;/REG_LEN&gt; &lt;!-- 地址：40001-40016 --&gt;
+
+&lt;AttrID&gt;5&lt;/AttrID&gt;
+&lt;MODBUS_ADDR&gt;40093&lt;/MODBUS_ADDR&gt;
+&lt;REG_LEN&gt;2&lt;/REG_LEN&gt; &lt;!-- 地址：40093, 40094 --&gt;
+</code></pre>
+<p><strong>计算结果：</strong><br />
+- INPUTREG:<br />
+  - 地址列表：[30001, 30002, 30003, 31003, 31004, ..., 31018]（共19个地址）<br />
+  - count = 19（实际使用的寄存器数量）<br />
+  - 内存大小：19 × 2 = 38字节<br />
+  - 地址映射：<code>address_map = {0: 30001, 1: 30002, 2: 30003, 3: 31003, ..., 18: 31018}</code><br />
+  - 反向映射：<code>reverse_map = {30001: 0, 30002: 1, 30003: 2, 31003: 3, ..., 31018: 18}</code><br />
+- HOLDREG:<br />
+  - 地址列表：[40001, 40002, ..., 40016, 40093, 40094]（共18个地址）<br />
+  - count = 18（实际使用的寄存器数量）<br />
+  - 内存大小：18 × 2 = 36字节<br />
+  - 地址映射：<code>address_map = {0: 40001, 1: 40002, ..., 15: 40016, 16: 40093, 17: 40094}</code><br />
+  - 反向映射：<code>reverse_map = {40001: 0, 40002: 1, ..., 40016: 15, 40093: 16, 40094: 17}</code><br />
+- COILS: count = 0（无线圈寄存器）<br />
+- DISINPUT: count = 0（无离散输入寄存器）</p>
+<p><strong>内存节省对比：</strong><br />
+- 传统方法（分配到最大地址）：<br />
+  - INPUTREG：31018 × 2 = 62036字节<br />
+  - HOLDREG：40094 × 2 = 80188字节<br />
+  - 总计：142224字节（约139KB）<br />
+- 地址映射方法（仅分配实际使用）：<br />
+  - INPUTREG：19 × 2 = 38字节<br />
+  - HOLDREG：18 × 2 = 36字节<br />
+  - 总计：74字节（约0.07KB）<br />
+- <strong>节省：99.95%的内存</strong></p>
+<h4 id="438"><a class="toclink" href="#438">4.3.8 单位规范</a></h4>
+<table>
+<thead>
+<tr>
+<th>单位类别</th>
+<th>单位表示</th>
+<th>适用数据类型</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>长度</strong></td>
+<td>mm, m</td>
+<td>FLOAT32</td>
+<td>PV_OUT=500.5mm</td>
+</tr>
+<tr>
+<td><strong>压力</strong></td>
+<td>kpa, Pa</td>
+<td>FLOAT32</td>
+<td>PV_OUT_1=101.3kpa</td>
+</tr>
+<tr>
+<td><strong>温度</strong></td>
+<td>℃</td>
+<td>FLOAT32</td>
+<td>TEMPERATURE=25.5℃</td>
+</tr>
+<tr>
+<td><strong>湿度</strong></td>
+<td>%</td>
+<td>FLOAT32</td>
+<td>HUMIDITY=60.5%</td>
+</tr>
+<tr>
+<td><strong>速度</strong></td>
+<td>m/s</td>
+<td>FLOAT32</td>
+<td>WIND_SPEED=3.2m/s</td>
+</tr>
+<tr>
+<td><strong>质量</strong></td>
+<td>kg/m³</td>
+<td>FLOAT32</td>
+<td>DENSITY=1000kg/m³</td>
+</tr>
+<tr>
+<td><strong>浓度</strong></td>
+<td>μg/m³</td>
+<td>FLOAT32</td>
+<td>PM25=35μg/m³</td>
+</tr>
+<tr>
+<td><strong>无单位</strong></td>
+<td>NA, None</td>
+<td>STRING, ENUM, BIT</td>
+<td>DEVICE_TYPE_ID</td>
+</tr>
+</tbody>
+</table>
+<p><strong>规则：</strong><br />
+- 有单位的字段必须明确标注单位<br />
+- 无单位的字段使用NA或None<br />
+- 单位必须与数据类型匹配<br />
+- 字符串类型通常使用NA</p>
+<h4 id="439-tag"><a class="toclink" href="#439-tag">4.3.9 TAG命名规范</a></h4>
+<p><strong>命名规则：</strong><br />
+- 使用大写字母<br />
+- 使用下划线分隔单词<br />
+- 见名知意，避免缩写<br />
+- 同一类型设备的TAG应保持一致性</p>
+<p><strong>命名示例：</strong><br />
+- 过程数据：<code>PV_OUT</code>, <code>PV_OUT_STATUS</code>, <code>PV_OUT_PERCENT</code><br />
+- 设备信息：<code>DEVICE_TYPE_ID</code>, <code>DEVICE_TYPE_NAME</code>, <code>DEVICE_NAME</code><br />
+- 制造商信息：<code>DEVICE_MAN_ID</code>, <code>DEVICE_MAN_NAME</code><br />
+- 版本信息：<code>HW_REV</code>, <code>SW_REV</code>, <code>DD_REV</code><br />
+- 配置信息：<code>TAG_NAME</code>, <code>INSTAL_DATE</code>, <code>SERVICE</code>, <code>LOCATION</code><br />
+- 量程信息：<code>RANGE_UPPER</code>, <code>RANGE_LOWER</code><br />
+- 仿真信息：<code>SIMULATE_VALUE</code>, <code>SIMULATE_STATUS</code><br />
+- 传感器数据：<code>TEMPERATURE</code>, <code>HUMIDITY</code>, <code>WIND_SPEED</code>, <code>PM25</code><br />
+- 报警信息：<code>ALARMS</code>, <code>ALARM_STATUS</code></p>
+<p><strong>禁止事项：</strong><br />
+- ❌ 使用小写字母：<code>pv_out</code><br />
+- ❌ 使用中文：<code>输出值</code><br />
+- ❌ 使用数字开头：<code>1_PV_OUT</code><br />
+- ❌ 使用特殊符号：<code>PV-OUT</code>, <code>PV.OUT</code></p>
+<h4 id="4310-xml"><a class="toclink" href="#4310-xml">4.3.10 XML文件实例示例</a></h4>
+<p><strong>SAMPLE-1.xml（差压流量变送器）</strong><br />
+- 设备类型ID：F001<br />
+- 字段数量：25个<br />
+- 特点：包含流量测量、状态、仿真字段</p>
+<p><strong>SAMPLE-2.xml（差压液位变送器）</strong><br />
+- 设备类型ID：L001<br />
+- 字段数量：26个<br />
+- 特点：在SAMPLE-1基础上增加了DENSITY（密度）字段</p>
+<p><strong>SAMPLE-3.xml（环境检测仪）</strong><br />
+- 设备类型ID：TH01<br />
+- 字段数量：61个<br />
+- 特点：<br />
+  - 包含丰富的环境传感器（温度、湿度、风速、PM2.5、CO2）<br />
+  - 包含UPS电源监控（电压、电流、功率、电量）<br />
+  - 包含GPS定位（纬度、经度、海拔）<br />
+  - 使用位定义（BitDefinitions）表示报警位<br />
+  - 全部使用保持寄存器（4xxxx地址）</p>
+<h4 id="4311"><a class="toclink" href="#4311">4.3.11 寄存器显示规范</a></h4>
+<p><strong>有XML配置的设备：</strong><br />
+- ✅ 只显示XML中定义的寄存器<br />
+- ✅ 按地址排序显示<br />
+- ✅ 备注列显示TAG名称<br />
+- ✅ 地址显示为Modbus地址（如30001、40001）</p>
+<p><strong>无XML配置的设备：</strong><br />
+- ✅ 显示连续地址范围<br />
+- ✅ 备注列为空<br />
+- ✅ 限制显示数量（避免界面卡顿）</p>
+<p><strong>示例显示：</strong></p>
+<p>有XML配置：</p>
+<pre><code>地址     值       模式       备注
+30001    0        固定值     PV_OUT
+30003    0        固定值     PV_OUT_STATUS
+31001    76 49    固定值     DEVICE_TYPE_ID
+40001    0 0      固定值     TAG_NAME
+40086    0 0      固定值     RANGE_UPPER
+</code></pre>
+<p>无XML配置：</p>
+<pre><code>地址     值       模式       备注
+30001    136      固定值
+30002    136      固定值
+30003    136      固定值
+...
+</code></pre>
+<h4 id="4312"><a class="toclink" href="#4312">4.3.12 代码实现要求</a></h4>
+<p><strong>1. XML解析要求：</strong><br />
+- 必须正确解析NIICADEVICE结构<br />
+- 必须提取所有NIICAAttribute节点<br />
+- 必须正确处理所有标准字段<br />
+- 必须处理可选字段（EnumDefinitions, BitDefinitions）</p>
+<p><strong>2. 内存计算要求：</strong><br />
+- 必须根据modbus_addr和reg_len计算最大地址<br />
+- 必须按地址范围正确分类内存类型<br />
+- 必须返回完整的memory_config字典<br />
+- 必须确保每种类型至少有1个寄存器</p>
+<p><strong>3. 寄存器初始化要求：</strong><br />
+- <strong>非XML设备</strong>：<br />
+  - COILS初始值：1<br />
+  - DISINPUT初始值：1<br />
+  - INPUTREG初始值：136（大端序：0x0088）<br />
+  - HOLDREG初始值：136（大端序：0x0088）<br />
+- <strong>XML设备</strong>：<br />
+  - COILS初始值：0<br />
+  - DISINPUT初始值：0<br />
+  - INPUTREG初始值：0（大端序：0x0000）<br />
+  - HOLDREG初始值：0（大端序：0x0000）<br />
+  - XML中指定DATA值的寄存器会被覆盖为对应值</p>
+<p><strong>4. 内存扩展要求：</strong><br />
+- 当XML配置的寄存器数量超过当前内存时，必须自动扩展<br />
+- 扩展时保持原有数据不变<br />
+- 新分配的内存必须使用正确的初始值填充</p>
+<h3 id="44-xml"><a class="toclink" href="#44-xml">4.4 XML寄存器初始化规范（核心要求）</a></h3>
+<p><strong>重要</strong>：XML设备的寄存器初始化必须严格按照XML文件中的<code>&lt;DATA&gt;</code>字段数值进行初始化。</p>
+<h4 id="_apply_memory_size_from_xml_initialize_registers_from_xml"><a class="toclink" href="#_apply_memory_size_from_xml_initialize_registers_from_xml">初始化流程（实现于<code>_apply_memory_size_from_xml</code>和<code>_initialize_registers_from_xml</code>方法）</a></h4>
+<p><strong>重要原则</strong>：XML设备初始化时，所有寄存器必须先设置为0，再应用XML的DATA值。</p>
+<ol>
+<li><strong>分配内存空间</strong>：根据XML配置计算每种内存类型的所需大小，分配bytearray</li>
+<li><strong>设置默认值为0</strong>：所有寄存器默认初始化为0（不再使用1或136等值）<br />
+   - COILS：0<br />
+   - DISINPUT：0<br />
+   - HOLDREG：0（大端序：0x0000）<br />
+   - INPUTREG：0（大端序：0x0000）</li>
+<li><strong>应用DATA值</strong>：使用XML中每个属性的<code>&lt;DATA&gt;</code>字段值覆盖对应寄存器（如果有DATA值）</li>
+</ol>
+<p><strong>核心要求</strong>：<br />
+- XML设备的所有寄存器必须从0开始初始化<br />
+- 只有XML中明确指定了<code>&lt;DATA&gt;</code>值的寄存器才会被覆盖为对应值<br />
+- 没有指定<code>&lt;DATA&gt;</code>值的寄存器保持为0</p>
+<h4 id="_1"><a class="toclink" href="#_1">地址映射要求（关键）</a></h4>
+<p><strong>规则</strong>：Modbus通信时，必须正确转换协议地址到映射地址。</p>
+<p><strong>地址转换说明：</strong><br />
+- ModbusTCP协议传输的地址是0-based的（实际传输地址）<br />
+- reverse_map的键是完整的Modbus地址（1-based）<br />
+- 需要根据内存类型进行正确的地址转换</p>
+<p><strong>地址转换规则：</strong><br />
+| 内存类型 | 地址范围 | 协议地址（0-based） | 映射地址（1-based） | 转换公式 |<br />
+|---------|---------|------------------|------------------|---------|<br />
+| COILS | 00001-09999 | 0-9998 | 1-9999 | lookup_addr = modbus_addr + 1 |<br />
+| DISINPUT | 10001-19999 | 0-9998 | 10001-19999 | lookup_addr = modbus_addr + 10001 |<br />
+| INPUTREG | 30001-39999 | 0-9998 | 30001-39999 | lookup_addr = modbus_addr + 30001 |<br />
+| HOLDREG | 40001-49999 | 0-9998 | 40001-49999 | lookup_addr = modbus_addr + 40001 |</p>
+<p><strong>错误示例</strong>：</p>
+<pre><code class="language-python"># 错误：直接使用0-based协议地址查找
+reverse_map = memory_config.get(MemoryType.INPUTREG, {}).get('reverse_map', {})
+if modbus_addr not in reverse_map:  # 错误！reverse_map的键是30001-39999，modbus_addr是0-9998
+    continue
+idx = reverse_map[modbus_addr] * 2
+</code></pre>
+<p><strong>正确示例</strong>：</p>
+<pre><code class="language-python"># 正确：根据类型转换地址
+reverse_map = memory_config.get(MemoryType.INPUTREG, {}).get('reverse_map', {})
+if reverse_map:
+    # 将0-based协议地址转换为1-based映射地址
+    lookup_addr = modbus_addr + 30001  # 输入寄存器：0-based + 30001 = 1-based
+    if lookup_addr not in reverse_map:
+        self.log(f&quot;寄存器 {modbus_addr}: 地址不在映射中，跳过&quot;)
+        continue
+    idx = reverse_map[lookup_addr] * 2
+</code></pre>
+<p><strong>在CModbusServer中的实现：</strong></p>
+<pre><code class="language-python">def _modbus_addr_to_index(self, mem_type, modbus_addr):
+    &quot;&quot;&quot;
+    将Modbus地址转换为内存索引
+    :param modbus_addr: Modbus地址（0-based，来自ModbusTCP协议请求）
+    &quot;&quot;&quot;
+    reverse_map = self.address_maps.get(mem_type, {}).get('reverse_map', {})
+
+    if reverse_map:
+        # 将0-based协议地址转换为完整的Modbus地址（1-based）用于查找
+        if mem_type == 'coils':
+            lookup_addr = modbus_addr + 1  # 线圈：0-based + 1 = 1-based
+        elif mem_type == 'disinput':
+            lookup_addr = modbus_addr + 10001  # 离散输入：0-based + 10001 = 1-based
+        elif mem_type == 'inputreg':
+            lookup_addr = modbus_addr + 30001  # 输入寄存器：0-based + 30001 = 1-based
+        elif mem_type == 'holdreg':
+            lookup_addr = modbus_addr + 40001  # 保持寄存器：0-based + 40001 = 1-based
+        else:
+            return None
+
+        return reverse_map.get(lookup_addr)
+    else:
+        # 没有地址映射，使用线性映射（非XML设备）
+        return modbus_addr
+</code></pre>
+<h4 id="data"><a class="toclink" href="#data">DATA值解析规则</a></h4>
+<p>根据<code>&lt;DATATYPE&gt;</code>字段正确解析<code>&lt;DATA&gt;</code>值：</p>
+<table>
+<thead>
+<tr>
+<th>DATATYPE</th>
+<th>REG_LEN</th>
+<th>字节数</th>
+<th>解析方式</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FLOAT32</td>
+<td>2</td>
+<td>4字节</td>
+<td>大端序浮点数</td>
+<td><code>struct.pack('&gt;f', 10.5)</code></td>
+</tr>
+<tr>
+<td>UINT16</td>
+<td>1</td>
+<td>2字节</td>
+<td>大端序16位无符号整数</td>
+<td><code>struct.pack('&gt;H', 100)</code></td>
+</tr>
+<tr>
+<td>INT16</td>
+<td>1</td>
+<td>2字节</td>
+<td>大端序16位有符号整数</td>
+<td><code>struct.pack('&gt;h', -100)</code></td>
+</tr>
+<tr>
+<td>UINT32</td>
+<td>2</td>
+<td>4字节</td>
+<td>大端序32位无符号整数</td>
+<td><code>struct.pack('&gt;I', 100000)</code></td>
+</tr>
+<tr>
+<td>INT32</td>
+<td>2</td>
+<td>4字节</td>
+<td>大端序32位有符号整数</td>
+<td><code>struct.pack('&gt;i', -100000)</code></td>
+</tr>
+<tr>
+<td>STRING</td>
+<td>N</td>
+<td>N×2字节</td>
+<td>UTF-8编码</td>
+<td><code>data_str.encode('utf-8')</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>注意事项</strong>：<br />
+- <code>&lt;DATA&gt;</code>字段为空时，跳过初始化，使用默认值<br />
+- 解析失败时记录日志，不影响其他寄存器初始化<br />
+- 确保DATA值的长度不超过寄存器分配的空间</p>
+<h4 id="_2"><a class="toclink" href="#_2">必须遵守的规则</a></h4>
+<ol>
+<li><strong>初始化顺序</strong>：先设置默认值为0，再应用XML的DATA值覆盖</li>
+<li><strong>地址查找</strong>：使用完整Modbus地址在reverse_map中查找</li>
+<li><strong>数据类型匹配</strong>：DATATYPE、REG_LEN、DATA值必须匹配</li>
+<li><strong>字节序规范</strong>：必须使用大端序（big-endian）</li>
+<li><strong>错误处理</strong>：DATA值解析失败时记录日志，继续处理其他寄存器</li>
+<li><strong>初始值要求</strong>：XML设备所有寄存器必须初始化为0，不得使用1或136等其他默认值</li>
+</ol>
+<p><strong>工作守则</strong>：后续修改XML初始化逻辑时，必须严格遵循上述规范，确保：<br />
+- 所有寄存器初始值为0<br />
+- XML中指定DATA值的寄存器会被正确覆盖<br />
+- 寄存器值与XML文件中的<code>&lt;DATA&gt;</code>字段一致</p>
+<h3 id="45-xml"><a class="toclink" href="#45-xml">4.5 XML导出规范</a></h3>
+<ul>
+<li>导出时必须使用完整的模块路径：<code>xml.etree.ElementTree.SubElement</code></li>
+<li>标签名必须不以数字开头，以字母或下划线开头</li>
+<li>支持字典到XML的递归转换</li>
+<li>静态IP设备和DHCP设备都必须导出device_info节点</li>
+</ul>
+<hr />
+<h2 id="5"><a class="toclink" href="#5">5. 设备名称规范</a></h2>
+<h3 id="51"><a class="toclink" href="#51">5.1 设备名称要求</a></h3>
+<ul>
+<li>必须为ASCII字符（禁止包含中文、特殊符号）</li>
+<li>最大长度：16字节</li>
+<li>全局唯一性：设备名称在整个系统中必须唯一</li>
+<li>DHCP设备名称用于DHCP option 61，用于标识设备</li>
+</ul>
+<h3 id="52"><a class="toclink" href="#52">5.2 设备名称转换</a></h3>
+<ul>
+<li>从XML导入的中文设备名称必须转换为ASCII格式</li>
+<li>转换规则：</li>
+<li>包含中文 → 使用默认前缀"Device"或从TAG提取</li>
+<li>移除非ASCII字符，只保留字母、数字、连字符、下划线</li>
+<li>限制长度为12个字符（为序号留出空间）</li>
+<li>示例：</li>
+<li>"差压液位变送器" → "Device"</li>
+<li>"PressureSensor-01" → "PressureSensor-01"</li>
+</ul>
+<h3 id="53"><a class="toclink" href="#53">5.3 设备名称生成（批量创建）</a></h3>
+<ul>
+<li>格式：<code>{前缀}{序号}</code></li>
+<li>前缀：用户指定或从XML提取（最长12字符）</li>
+<li>序号：4位数字，从0000开始</li>
+<li>总长度：不超过16字符</li>
+<li>示例：<code>Device0000</code>、<code>Sensor0123</code></li>
+</ul>
+<h3 id="54"><a class="toclink" href="#54">5.4 设备名称管理</a></h3>
+<ul>
+<li>使用全局集合<code>_used_device_names</code>追踪已使用的名称</li>
+<li>创建DHCP设备前检查名称可用性：<code>is_device_name_available(name)</code></li>
+<li>注册名称：<code>register_device_name(name)</code></li>
+<li>注销名称：<code>unregister_device_name(name)</code></li>
+</ul>
+<hr />
+<h2 id="6-mac"><a class="toclink" href="#6-mac">6. MAC地址规范</a></h2>
+<h3 id="61-mac"><a class="toclink" href="#61-mac">6.1 MAC地址生成</a></h3>
+<ul>
+<li>使用全局计数器确保唯一性</li>
+<li>基础MAC：<code>00:00:5E:00:53</code></li>
+<li>格式：<code>{基础MAC}:{最后字节:02X}</code></li>
+<li>最后字节自动递增（0-255循环）</li>
+<li>示例：<code>00:00:5E:00:53:00</code>、<code>00:00:5E:00:53:01</code></li>
+</ul>
+<h3 id="62-mac"><a class="toclink" href="#62-mac">6.2 MAC地址管理</a></h3>
+<ul>
+<li>批量创建时，每个DHCP设备必须有唯一MAC地址</li>
+<li>支持自定义基础MAC（在基础MAC上递增）</li>
+<li>全局锁保护：使用<code>_mac_lock</code>保证线程安全</li>
+</ul>
+<hr />
+<h2 id="7"><a class="toclink" href="#7">7. 设备状态规范</a></h2>
+<h3 id="71"><a class="toclink" href="#71">7.1 设备状态枚举</a></h3>
+<ul>
+<li><strong>NOT_STARTED</strong>（未启动）：设备已创建但未启动</li>
+<li><strong>NOT_COMMUNICATING</strong>（未通信）：静态IP设备已启动但没有连接</li>
+<li><strong>NO_IP</strong>（未获取IP）：DHCP设备已启动但未获取到IP</li>
+<li><strong>COMMUNICATING</strong>（通信中）：设备正在与客户端通信</li>
+</ul>
+<h3 id="72"><a class="toclink" href="#72">7.2 状态更新机制</a></h3>
+<ul>
+<li>状态每5秒自动刷新一次</li>
+<li>DHCP设备：根据IP获取情况更新状态</li>
+<li>静态IP设备：根据连接状态更新状态</li>
+<li>状态更新必须刷新设备列表和详情显示</li>
+</ul>
+<hr />
+<h2 id="8"><a class="toclink" href="#8">8. 日志记录规范</a></h2>
+<h3 id="81"><a class="toclink" href="#81">8.1 日志级别</a></h3>
+<p>所有关键操作必须记录日志，包括：<br />
+- 设备创建、启动、停止、删除<br />
+- 配置导入导出<br />
+- 错误和异常<br />
+- 状态变化</p>
+<h3 id="82"><a class="toclink" href="#82">8.2 日志格式</a></h3>
+<pre><code>[YYYY-MM-DD HH:MM:SS] 操作内容
+</code></pre>
+<p>示例：</p>
+<pre><code>[2025-04-13 14:25:36] 创建设备: 192.168.1.100:502 (静态IP)
+[2025-04-13 14:25:37] 设备启动成功: Device0000
+</code></pre>
+<h3 id="83"><a class="toclink" href="#83">8.3 日志存储</a></h3>
+<ul>
+<li><strong>双日志机制</strong>：<br />
+  1. 实时显示在GUI的日志框中<br />
+  2. 自动保存到日志文件（cm941sim.log）</li>
+<li>日志文件编码：UTF-8</li>
+<li>日志文件路径：项目根目录</li>
+</ul>
+<h3 id="84"><a class="toclink" href="#84">8.4 日志操作</a></h3>
+<ul>
+<li>支持清空日志（GUI中）</li>
+<li>支持导出日志（另存为.log或.txt文件）</li>
+<li>日志导出文件名格式：<code>cmdb_server_{YYYYmmdd_HHMMSS}.log</code></li>
+</ul>
+<hr />
+<h2 id="9"><a class="toclink" href="#9">9. 二次确认规范</a></h2>
+<p>以下关键操作必须进行二次确认：<br />
+- <strong>停止设备</strong>：提示"确定要停止设备 {name} 吗？"<br />
+- <strong>删除设备</strong>：提示"确定要删除设备 {name} 吗？此操作不可撤销！"<br />
+- <strong>批量创建设备</strong>：显示创建参数并确认<br />
+- <strong>退出程序</strong>：提示"确定要退出程序吗？所有运行中的设备将被停止。"<br />
+- <strong>覆盖导入设备</strong>：提示"确定要删除所有现有设备并导入新设备吗？"</p>
+<hr />
+<h2 id="10"><a class="toclink" href="#10">10. 数据编码规范</a></h2>
+<h3 id="101"><a class="toclink" href="#101">10.1 字节序规范</a></h3>
+<ul>
+<li><strong>ModbusTCP协议</strong>：大端序（big-endian）</li>
+<li><strong>寄存器数据</strong>：使用<code>struct.pack('&gt;H', value)</code>打包</li>
+<li><strong>示例</strong>：寄存器值100 → <code>\x00\x64</code></li>
+</ul>
+<h3 id="102"><a class="toclink" href="#102">10.2 数据类型与字节长度</a></h3>
+<ul>
+<li><strong>BOOL（布尔）</strong>：1位（0或1）</li>
+<li><strong>UINT16</strong>：2字节</li>
+<li><strong>INT16</strong>：2字节</li>
+<li><strong>UINT32</strong>：4字节</li>
+<li><strong>INT32</strong>：4字节</li>
+<li><strong>FLOAT32</strong>：4字节</li>
+<li><strong>STRING</strong>：ASCII字符，每个字符1字节</li>
+</ul>
+<h3 id="103"><a class="toclink" href="#103">10.3 内存布局</a></h3>
+<ul>
+<li><strong>寄存器地址</strong>：从0开始的索引</li>
+<li><strong>字节偏移</strong>：</li>
+<li>COILS/DISINPUT：1个线圈 = 1字节</li>
+<li>HOLDREG/INPUTREG：1个寄存器 = 2字节</li>
+<li><strong>示例</strong>：</li>
+<li>Modbus地址40001 → 内存索引0</li>
+<li>Modbus地址40010 → 内存索引9</li>
+<li>字节偏移 = 索引 × 2（寄存器）或 索引 × 1（线圈）</li>
+</ul>
+<hr />
+<h2 id="11-modbus"><a class="toclink" href="#11-modbus">11. Modbus协议规范</a></h2>
+<h3 id="111"><a class="toclink" href="#111">11.1 支持的功能码</a></h3>
+<ul>
+<li><strong>1</strong>：读取线圈（Read Coils）</li>
+<li><strong>2</strong>：读取离散输入（Read Discrete Inputs）</li>
+<li><strong>3</strong>：读取保持寄存器（Read Holding Registers）</li>
+<li><strong>4</strong>：读取输入寄存器（Read Input Registers）</li>
+<li><strong>5</strong>：写单个线圈（Write Single Coil）</li>
+<li><strong>6</strong>：写单个寄存器（Write Single Register）</li>
+<li><strong>15</strong>：写多个线圈（Write Multiple Coils）</li>
+<li><strong>16</strong>：写多个寄存器（Write Multiple Registers）</li>
+</ul>
+<h3 id="112"><a class="toclink" href="#112">11.2 请求/响应格式</a></h3>
+<ul>
+<li><strong>MBAP头</strong>（7字节）：事务ID + 协议ID + 长度 + 单元ID</li>
+<li><strong>PDU</strong>：功能码 + 数据</li>
+<li><strong>总长度</strong>：MBAP头 + PDU</li>
+</ul>
+<hr />
+<h2 id="12_1"><a class="toclink" href="#12_1">12. 界面规范</a></h2>
+<h3 id="121"><a class="toclink" href="#121">12.1 语言要求</a></h3>
+<ul>
+<li>除必须显示英文信息（IP地址、MAC地址、端口号等）外，所有界面元素必须使用中文</li>
+<li>包括：菜单、按钮、标签、提示信息、对话框标题等</li>
+</ul>
+<h3 id="122"><a class="toclink" href="#122">12.2 界面布局</a></h3>
+<ul>
+<li><strong>主界面尺寸</strong>：1400x900，最小1200x800</li>
+<li><strong>左右分栏</strong>：</li>
+<li>左侧面板（30%）：设备管理、设备列表、设备操作</li>
+<li>右侧面板（70%）：设备详情、操作日志</li>
+</ul>
+<h3 id="123"><a class="toclink" href="#123">12.3 操作按钮布局</a></h3>
+<p>设备操作区域采用3×2布局：<br />
+- 第一行：启动设备、停止设备、删除设备<br />
+- 第二行：内存配置、查看寄存器、刷新状态<br />
+- 第三行：导出配置</p>
+<h3 id="124"><a class="toclink" href="#124">12.4 内存配置界面</a></h3>
+<h4 id="1241"><a class="toclink" href="#1241">12.4.1 创建设备时的内存配置界面</a></h4>
+<ul>
+<li>使用Notebook分页显示4种内存类型</li>
+<li>标签页顺序：线圈、离散输入、输入寄存器、保持寄存器</li>
+<li>每个标签页包含：</li>
+<li>内存类型标题（含地址范围）</li>
+<li>数量输入框（1-2048）</li>
+<li>变化模式下拉框（固定值/递增/随机，中文显示）</li>
+<li>初始值输入框（仅在固定值模式下可编辑）</li>
+<li>初始值限制提示</li>
+<li>提供"恢复默认值"按钮</li>
+<li>对话框尺寸：700x600</li>
+</ul>
+<h4 id="1242"><a class="toclink" href="#1242">12.4.2 设备管理时的内存配置界面</a></h4>
+<ul>
+<li>使用Notebook分页显示4种内存类型</li>
+<li>每页显示寄存器地址、值、变化模式</li>
+<li>支持双击编辑单个寄存器</li>
+<li>支持批量设置所有寄存器</li>
+<li>显示前100个寄存器（避免界面卡顿）</li>
+<li>支持新增寄存器功能（输入起始地址和数量）</li>
+<li>支持删除选中寄存器功能</li>
+<li>XML设备新增/删除时需二次确认</li>
+</ul>
+<h4 id="1243"><a class="toclink" href="#1243">12.4.3 新增寄存器功能</a></h4>
+<ul>
+<li>点击"新增寄存器"按钮打开对话框</li>
+<li>输入起始地址和新增数量</li>
+<li>自动检查地址范围是否合法</li>
+<li>自动检查地址是否重复</li>
+<li>新增后自动更新地址映射</li>
+<li>新增后自动同步到服务器实例（如设备已启动）</li>
+</ul>
+<h4 id="1244"><a class="toclink" href="#1244">12.4.4 删除寄存器功能</a></h4>
+<ul>
+<li>在列表中选择要删除的寄存器</li>
+<li>点击"删除选中寄存器"按钮</li>
+<li>二次确认后执行删除</li>
+<li>删除后自动更新地址映射</li>
+<li>删除后自动同步到服务器实例（如设备已启动）</li>
+</ul>
+<h4 id="1245-xml"><a class="toclink" href="#1245-xml">12.4.5 XML设备特殊处理</a></h4>
+<ul>
+<li>XML设备新增/删除寄存器时显示警告确认对话框</li>
+<li>提示内容："此设备是由XML文件生成的设备！手动新增/删除寄存器将修改XML定义的配置，可能导致与原XML文件不一致。"</li>
+<li>用户确认后才可继续操作</li>
+<li>新增的寄存器会添加到xml_config的attributes中以便显示</li>
+</ul>
+<hr />
+<h2 id="13-dhcp"><a class="toclink" href="#13-dhcp">13. DHCP设备特殊规范</a></h2>
+<h3 id="131-dhcp"><a class="toclink" href="#131-dhcp">13.1 DHCP客户端实现</a></h3>
+<ul>
+<li>使用scapy库实现DHCP协议</li>
+<li>完整DHCP流程：DISCOVER → OFFER → REQUEST → ACK</li>
+<li>自动续约：在租约过半时自动续约</li>
+<li>失败重试：续约失败时每10秒重试一次</li>
+</ul>
+<h3 id="132-dhcp"><a class="toclink" href="#132-dhcp">13.2 DHCP选项</a></h3>
+<ul>
+<li><strong>Option 60</strong>：Vendor Class Identifier，固定为"NIICADevice"</li>
+<li><strong>Option 61</strong>：Client Identifier，格式：<code>类型(0) + 设备名称(ASCII)</code></li>
+<li><strong>Option 55</strong>：Parameter Request List，请求的参数：1, 3, 6, 15, 28, 51, 58, 59</li>
+</ul>
+<h3 id="133"><a class="toclink" href="#133">13.3 虚拟设备特性</a></h3>
+<ul>
+<li><strong>虚拟IP</strong>：DHCP获取的IP不绑定到真实网卡</li>
+<li><strong>ARP响应</strong>：使用scapy响应ARP请求，返回虚拟MAC</li>
+<li><strong>免费ARP</strong>：设备上线时发送免费ARP宣告IP-MAC映射</li>
+<li><strong>TCP连接</strong>：使用scapy自组TCP包，完全虚拟化</li>
+</ul>
+<h3 id="134"><a class="toclink" href="#134">13.4 续约模式</a></h3>
+<p>DHCP设备支持两种续约模式，在创建设备时选择：</p>
+<h4 id="1341-rfc-2131"><a class="toclink" href="#1341-rfc-2131">13.4.1 协议模式（RFC 2131，默认）</a></h4>
+<ul>
+<li>严格按照RFC 2131定义的DHCP续约流程执行</li>
+<li>从DHCP服务器的ACK响应中读取：</li>
+<li><strong>Option 51</strong>：IP Address Lease Time（租约时间）</li>
+<li><strong>Option 58</strong>：T1 - Renewal Time（续约时间）</li>
+<li><strong>Option 59</strong>：T2 - Rebinding Time（重新绑定时间）</li>
+<li>T1/T2默认值（服务器未提供时）：</li>
+<li>T1 = lease_time / 2（50%租约时间）</li>
+<li>T2 = lease_time × 7 / 8（87.5%租约时间）</li>
+<li>完整续约流程：<br />
+  1. <strong>T1阶段</strong>：到达T1时间时，单播DHCPREQUEST到原DHCP服务器进行续约<br />
+  2. <strong>T2阶段</strong>：T1续约失败且到达T2时间时，广播DHCPREQUEST请求任何DHCP服务器<br />
+  3. <strong>过期阶段</strong>：T2也失败且租约过期时，清空IP并重新执行完整DORA流程</li>
+<li>DHCP DISCOVER中请求的Option列表：1, 3, 6, 15, 28, 51, 58, 59</li>
+</ul>
+<h4 id="1342-gui"><a class="toclink" href="#1342-gui">13.4.2 配置模式（GUI时间）</a></h4>
+<ul>
+<li>使用GUI界面配置的租约时间作为续约基准</li>
+<li>在租约过半时（lease_time / 2）触发续约</li>
+<li>续约使用单播DHCPREQUEST到原DHCP服务器</li>
+<li>续约失败时清空IP，立即重新执行完整DORA流程</li>
+<li>服务器返回的Option 51租约时间仍会更新实际的lease_time</li>
+</ul>
+<h4 id="1343-gui"><a class="toclink" href="#1343-gui">13.4.3 GUI界面要求</a></h4>
+<ul>
+<li>批量创建DHCP设备对话框中，在"租约时间"输入框下方添加"续约模式"下拉选择框</li>
+<li>单个创建DHCP设备对话框中，同样添加"续约模式"下拉选择框</li>
+<li>下拉选项：</li>
+<li>"协议模式(RFC 2131)"（默认选中）</li>
+<li>"配置模式(GUI时间)"</li>
+<li>确认对话框中显示续约模式信息</li>
+</ul>
+<h4 id="1344"><a class="toclink" href="#1344">13.4.4 参数传递链路</a></h4>
+<pre><code>GUI renew_mode → DeviceInfo.renew_mode → CDHCPModbusServer.__init__(renew_mode)
+→ CDHCPClient.__init__(renew_mode) → self.renew_mode
+</code></pre>
+<h4 id="1345"><a class="toclink" href="#1345">13.4.5 数据持久化</a></h4>
+<ul>
+<li>设备配置导出时保存<code>&lt;renew_mode&gt;</code>节点</li>
+<li>设备配置导入时读取<code>renew_mode</code>，默认值为<code>protocol</code></li>
+</ul>
+<h4 id="1346"><a class="toclink" href="#1346">13.4.6 必须遵守的规则</a></h4>
+<ol>
+<li>默认模式为协议模式（'protocol'）</li>
+<li>协议模式下必须实现完整的T1 → T2 → 过期流程</li>
+<li>配置模式下续约失败直接重新DORA，不经过T2</li>
+<li>续约/重新绑定成功后必须更新T1/T2时间</li>
+<li>renew_mode参数必须贯穿GUI → DeviceInfo → Server → Client全链路</li>
+</ol>
+<hr />
+<h2 id="14"><a class="toclink" href="#14">14. 性能与安全规范</a></h2>
+<h3 id="141"><a class="toclink" href="#141">14.1 性能要求</a></h3>
+<ul>
+<li>设备总数上限：1024个（单次批量创建上限1024个）</li>
+<li>每类寄存器数量建议不超过2048个</li>
+<li>状态刷新间隔：5秒</li>
+<li>内存显示限制：每类内存只显示前100个（线圈/离散输入）或前50个（寄存器）</li>
+</ul>
+<h3 id="142-tcp"><a class="toclink" href="#142-tcp">14.2 TCP连接上限</a></h3>
+<ul>
+<li><strong>静态IP设备</strong>：每个设备最多同时接受4个TCP连接</li>
+<li><strong>DHCP设备</strong>：每个设备最多同时接受4个TCP连接</li>
+<li>连接满时：静默拒绝新连接（直接关闭socket或发送RST），不记录日志</li>
+<li>实现位置：</li>
+<li>静态IP设备：<code>CModbusServer.acceptclient()</code> 中检查 <code>len(self.clientmap) &gt;= 4</code></li>
+<li>DHCP设备：<code>CDHCPModbusServer</code> TCP嗅探回调中检查 <code>len(self.connections) &gt;= 4</code></li>
+</ul>
+<h3 id="143"><a class="toclink" href="#143">14.3 线程安全</a></h3>
+<ul>
+<li>设备访问使用线程锁保护</li>
+<li>MAC地址生成使用全局锁</li>
+<li>设备名称管理使用全局锁</li>
+<li>DHCP设备连接使用<code>conn_lock</code></li>
+<li><strong>日志记录</strong>：<code>log()</code> 方法使用 <code>root.after(0, ...)</code> 确保在主线程操作tkinter控件</li>
+</ul>
+<h3 id="144"><a class="toclink" href="#144">14.4 错误处理</a></h3>
+<ul>
+<li>所有网络操作必须捕获异常</li>
+<li>文件操作必须检查文件是否存在</li>
+<li>XML解析必须处理格式错误</li>
+<li>用户输入必须验证有效性</li>
+</ul>
+<hr />
+<h2 id="15"><a class="toclink" href="#15">15. 导入导出规范</a></h2>
+<h3 id="151"><a class="toclink" href="#151">15.1 导出格式</a></h3>
+<p>支持两种导出方式：<br />
+1. <strong>基础配置导出</strong>：仅导出设备基础信息（device_info）<br />
+2. <strong>实时内存导出</strong>：导出当前实时内存值</p>
+<h3 id="152"><a class="toclink" href="#152">15.2 批量导出</a></h3>
+<ul>
+<li>导出所有设备配置为单个XML文件</li>
+<li>根节点：<code>&lt;CMDBDeviceCollection&gt;</code></li>
+<li>包含设备版本、导出时间、设备数量</li>
+<li>每个设备包含完整配置和内存配置</li>
+</ul>
+<h3 id="153"><a class="toclink" href="#153">15.3 导入方式</a></h3>
+<ol>
+<li><strong>追加导入</strong>：不删除现有设备，直接导入新设备</li>
+<li><strong>覆盖导入</strong>：删除所有现有设备后导入</li>
+<li><strong>创建新设备</strong>：从XML创建单个新DHCP设备</li>
+<li><strong>应用到选中设备</strong>：将XML配置应用到当前选中的设备</li>
+</ol>
+<h3 id="154-xml"><a class="toclink" href="#154-xml">15.4 XML文件识别</a></h3>
+<ul>
+<li>批量设备文件：根节点为<code>&lt;CMDBDeviceCollection&gt;</code></li>
+<li>单个DHCP设备文件：根节点为<code>&lt;NIICADEVICE&gt;</code></li>
+<li>导入时自动识别文件类型</li>
+</ul>
+<hr />
+<h2 id="16"><a class="toclink" href="#16">16. 代码实现规范</a></h2>
+<h3 id="161"><a class="toclink" href="#161">16.1 类结构</a></h3>
+<ul>
+<li><strong>DeviceInfo</strong>：设备信息类，存储设备所有属性</li>
+<li><strong>sim_gui</strong>：主GUI类，管理界面和设备操作</li>
+<li><strong>CModbusServer</strong>：静态IP ModbusTCP服务器</li>
+<li><strong>CDHCPModbusServer</strong>：DHCP ModbusTCP服务器</li>
+<li><strong>CDHCPClient</strong>：DHCP客户端，负责IP获取</li>
+<li><strong>ScapyTCPConnection</strong>：基于scapy的TCP连接</li>
+</ul>
+<h3 id="162"><a class="toclink" href="#162">16.2 方法命名</a></h3>
+<ul>
+<li>私有方法：使用下划线前缀，如<code>_create_left_panel</code></li>
+<li>事件处理：使用<code>_on_</code>前缀，如<code>_on_device_select</code></li>
+<li>布尔检查：使用<code>is_</code>前缀，如<code>is_device_name_available</code></li>
+<li>获取方法：使用<code>get_</code>前缀，如<code>get_ip</code></li>
+<li>设置方法：使用<code>set_</code>前缀，如<code>set_lease_time</code></li>
+</ul>
+<h3 id="163"><a class="toclink" href="#163">16.3 关键方法实现要求</a></h3>
+<ol>
+<li>
+<p><strong><code>_calculate_memory_from_xml(xml_config)</code></strong><br />
+   - 必须根据XML中的modbus_addr和reg_len计算内存大小<br />
+   - 必须按地址范围分类（00001-09999 → COILS等）<br />
+   - 必须返回完整的memory_config字典</p>
+</li>
+<li>
+<p><strong><code>_dict_to_xml(data, parent)</code></strong><br />
+   - 必须使用完整模块路径：<code>xml.etree.ElementTree.SubElement</code><br />
+   - 必须验证标签名不以数字开头<br />
+   - 必须递归处理字典和列表</p>
+</li>
+<li>
+<p><strong><code>_apply_memory_size_to_device(device)</code></strong><br />
+   - 必须应用用户配置的内存大小<br />
+   - 必须设置初始值<br />
+   - 必须处理大端序字节打包</p>
+</li>
+<li>
+<p><strong><code>_apply_memory_size_from_xml(device)</code></strong><br />
+   - 必须应用XML配置的内存大小<br />
+   - 必须从device.xml_config计算<br />
+   - 必须重新分配内存bytearray</p>
+</li>
+</ol>
+<h3 id="164"><a class="toclink" href="#164">16.4 注释规范</a></h3>
+<ul>
+<li>所有类必须有文档字符串</li>
+<li>所有公共方法必须有参数说明和返回值说明</li>
+<li>关键逻辑必须添加行内注释</li>
+<li>TODO标记未完成功能</li>
+</ul>
+<hr />
+<h2 id="17"><a class="toclink" href="#17">17. 测试与验证规范</a></h2>
+<h3 id="171"><a class="toclink" href="#171">17.1 功能测试</a></h3>
+<ul>
+<li>测试3种批量创建模式</li>
+<li>测试XML导入导出</li>
+<li>测试内存配置和应用</li>
+<li>测试设备启动停止</li>
+<li>测试DHCP设备IP获取</li>
+</ul>
+<h3 id="172"><a class="toclink" href="#172">17.2 异常测试</a></h3>
+<ul>
+<li>测试网络断开情况</li>
+<li>测试DHCP服务器不可用</li>
+<li>测试XML文件格式错误</li>
+<li>测试设备名称冲突</li>
+<li>测试MAC地址重复</li>
+</ul>
+<h3 id="173"><a class="toclink" href="#173">17.3 性能测试</a></h3>
+<ul>
+<li>测试最大设备数量</li>
+<li>测试最大寄存器数量</li>
+<li>测试长时间运行稳定性</li>
+<li>测试内存占用</li>
+</ul>
+<hr />
+<h2 id="18"><a class="toclink" href="#18">18. 依赖管理规范</a></h2>
+<h3 id="181-python"><a class="toclink" href="#181-python">18.1 Python版本</a></h3>
+<ul>
+<li>最低版本：Python 3.7+</li>
+<li>推荐版本：Python 3.9+</li>
+</ul>
+<h3 id="182"><a class="toclink" href="#182">18.2 第三方依赖</a></h3>
+<pre><code>scapy&gt;=2.5.0
+</code></pre>
+<h3 id="183"><a class="toclink" href="#183">18.3 标准库</a></h3>
+<ul>
+<li>tkinter：GUI界面</li>
+<li>threading：多线程支持</li>
+<li>socket：网络通信</li>
+<li>struct：数据打包解包</li>
+<li>xml.etree.ElementTree：XML解析</li>
+<li>datetime：时间处理</li>
+<li>uuid：唯一标识生成</li>
+</ul>
+<hr />
+<h2 id="19"><a class="toclink" href="#19">19. 文件管理规范</a></h2>
+<h3 id="191"><a class="toclink" href="#191">19.1 项目文件结构</a></h3>
+<pre><code>d:\测试\CM941Sim\
+├── sim_gui.py              # 主GUI程序
+├── CModbusServer.py          # 静态IP服务器
+├── CDHCPModbusServer.py      # DHCP服务器
+├── CMSmanager.py            # 设备管理
+├── handler.py               # Modbus协议处理
+├── requirements.txt         # 依赖包列表
+├── 工作守则.md              # 本文档
+├── 项目总结.md              # 项目总结
+├── cm941sim.log          # 日志文件（自动生成）
+└── xml文件信息/             # XML示例文件
+</code></pre>
+<h3 id="192"><a class="toclink" href="#192">19.2 日志文件</a></h3>
+<ul>
+<li>文件名：cm941sim.log</li>
+<li>编码：UTF-8</li>
+<li>自动追加写入</li>
+<li>不自动删除（需手动清理）</li>
+</ul>
+<hr />
+<h2 id="20"><a class="toclink" href="#20">20. 网卡配置规范</a></h2>
+<h3 id="201"><a class="toclink" href="#201">20.1 网卡选择要求</a></h3>
+<ul>
+<li>全局配置区域必须提供网卡选择下拉框</li>
+<li>网卡选择下拉框必须显示所有可用的网络接口</li>
+<li>默认选择第一个可用网卡</li>
+</ul>
+<h3 id="202"><a class="toclink" href="#202">20.2 网卡确认机制</a></h3>
+<ul>
+<li>必须提供"确认网卡"按钮</li>
+<li>点击"确认网卡"按钮时，必须进行二次确认</li>
+<li>确认对话框内容："确定要使用网卡: {interface}？确认后将无法修改网卡设置！"</li>
+<li>确认后，网卡选择下拉框必须置灰（disabled状态）</li>
+<li>确认后，记录日志："网卡已确认: {interface}"</li>
+</ul>
+<h3 id="203"><a class="toclink" href="#203">20.3 创建设备前检查</a></h3>
+<ul>
+<li>创建设备前必须检查网卡是否已确认</li>
+<li>未确认网卡时，弹出警告："请先确认网卡设置后再创建设备！"</li>
+<li>禁止在未确认网卡时创建任何设备</li>
+</ul>
+<h3 id="204"><a class="toclink" href="#204">20.4 网卡状态管理</a></h3>
+<ul>
+<li>使用<code>interface_confirmed</code>变量跟踪网卡确认状态（True/False）</li>
+<li>确认后设置<code>interface_confirmed = True</code></li>
+<li>禁止取消网卡确认（一旦确认，必须重启程序才能更改）</li>
+</ul>
+<hr />
+<h2 id="21_1"><a class="toclink" href="#21_1">21. 寄存器变化模式规范（更新）</a></h2>
+<h3 id="211"><a class="toclink" href="#211">21.1 布尔量寄存器变化模式</a></h3>
+<p><strong>COILS</strong>（线圈）和<strong>DISINPUT</strong>（离散输入）支持以下2种变化模式：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>模式</th>
+<th>英文标识</th>
+<th>说明</th>
+<th>配置参数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td><strong>固定值</strong></td>
+<td>fixed</td>
+<td>保持固定值不变</td>
+<td>初始值（0或1）</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>翻转值</strong></td>
+<td>flip</td>
+<td>按设定时间间隔在0和1之间翻转</td>
+<td>翻转时间（单位：ms）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>配置要求：</strong><br />
+- 数量：1-2048，默认10<br />
+- 固定值模式：显示初始值输入框，只能输入0或1<br />
+- 翻转值模式：<br />
+  - 隐藏初始值输入框（禁用）<br />
+  - 显示翻转时间输入框，默认1000ms<br />
+  - 翻转时间必须大于0<br />
+- 界面切换规则：<br />
+  - 选择"固定值"时：启用初始值输入框，禁用翻转时间输入框<br />
+  - 选择"翻转值"时：禁用初始值输入框，启用翻转时间输入框</p>
+<h3 id="212"><a class="toclink" href="#212">21.2 数值型寄存器变化模式</a></h3>
+<p><strong>HOLDREG</strong>（保持寄存器）和<strong>INPUTREG</strong>（输入寄存器）支持以下3种变化模式：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>模式</th>
+<th>英文标识</th>
+<th>说明</th>
+<th>配置参数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td><strong>固定值</strong></td>
+<td>fixed</td>
+<td>保持固定值不变</td>
+<td>初始值（0-65535）</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>递增</strong></td>
+<td>increment</td>
+<td>每次访问自动递增，到达最大值后从最小值重新开始</td>
+<td>最小值、最大值</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>递减</strong></td>
+<td>decrement</td>
+<td>每次访问自动递减，到达最小值后从最大值重新开始</td>
+<td>最小值、最大值</td>
+</tr>
+</tbody>
+</table>
+<p><strong>配置要求：</strong><br />
+- 数量：1-2048，默认10<br />
+- 固定值模式：显示初始值输入框，范围0-65535，默认136<br />
+- 递增/递减模式：<br />
+  - 隐藏初始值输入框（禁用）<br />
+  - 显示范围设置：最小值、最大值<br />
+  - 最小值默认0，最大值默认65535<br />
+  - 最小值必须小于最大值<br />
+  - 最小值和最大值必须在0-65535范围内<br />
+- 界面切换规则：<br />
+  - 选择"固定值"时：启用初始值输入框，禁用范围设置输入框<br />
+  - 选择"递增"或"递减"时：禁用初始值输入框，启用范围设置输入框</p>
+<h3 id="213-gui"><a class="toclink" href="#213-gui">21.3 GUI界面中文显示</a></h3>
+<p>寄存器变化模式必须使用中文显示：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>中文显示</th>
+<th>英文标识</th>
+<th>适用寄存器类型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td>固定值</td>
+<td>fixed</td>
+<td>所有类型</td>
+</tr>
+<tr>
+<td></td>
+<td>翻转值</td>
+<td>flip</td>
+<td>COILS、DISINPUT</td>
+</tr>
+<tr>
+<td></td>
+<td>递增</td>
+<td>increment</td>
+<td>HOLDREG、INPUTREG</td>
+</tr>
+<tr>
+<td></td>
+<td>递减</td>
+<td>decrement</td>
+<td>HOLDREG、INPUTREG</td>
+</tr>
+<tr>
+<td></td>
+<td>随机</td>
+<td>random</td>
+<td>HOLDREG、INPUTRET（已废弃，保留兼容）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>注意</strong>：random模式保留以兼容旧配置，但推荐使用固定值或递增/递减模式。</p>
+<h3 id="214"><a class="toclink" href="#214">21.4 内存配置数据结构（更新）</a></h3>
+<pre><code class="language-python">memory_config = {
+    MemoryType.COILS: {
+        'count': 数量,
+        'mode': 'fixed/flip',
+        'value': 初始值（仅fixed模式）,
+        'flip_time': 翻转时间（仅flip模式，单位ms）
+    },
+    MemoryType.DISINPUT: {
+        'count': 数量,
+        'mode': 'fixed/flip',
+        'value': 初始值（仅fixed模式）,
+        'flip_time': 翻转时间（仅flip模式，单位ms）
+    },
+    MemoryType.HOLDREG: {
+        'count': 数量,
+        'mode': 'fixed/increment/decrement',
+        'value': 初始值（仅fixed/decrement模式）,
+        'min': 最小值（仅increment/decrement模式）,
+        'max': 最大值（仅increment/decrement模式）
+    },
+    MemoryType.INPUTREG: {
+        'count': 数量,
+        'mode': 'fixed/increment/decrement',
+        'value': 初始值（仅fixed/decrement模式）,
+        'min': 最小值（仅increment/decrement模式）,
+        'max': 最大值（仅increment/decrement模式）
+    }
+}
+</code></pre>
+<h3 id="215"><a class="toclink" href="#215">21.5 创建设备时的配置验证</a></h3>
+<p><strong>布尔量寄存器（COILS/DISINPUT）：</strong><br />
+- 数量：1-2048<br />
+- 固定值模式：初始值必须是0或1<br />
+- 翻转值模式：翻转时间必须大于0</p>
+<p><strong>数值型寄存器（HOLDREG/INPUTREG）：</strong><br />
+- 数量：1-2048<br />
+- 固定值模式：初始值必须在0-65535之间<br />
+- 递增/递减模式：<br />
+  - 最小值必须小于最大值<br />
+  - 最小值和最大值必须在0-65535之间</p>
+<h3 id="216"><a class="toclink" href="#216">21.6 确认对话框显示要求</a></h3>
+<p>创建设备时的确认对话框必须显示完整的内存配置信息：</p>
+<p><strong>布尔量寄存器：</strong></p>
+<pre><code>线圈: {count}个 ({mode_display}, 初始值={value})
+或
+线圈: {count}个 ({mode_display}, 翻转时间={flip_time}ms)
+</code></pre>
+<p><strong>数值型寄存器：</strong></p>
+<pre><code>保持寄存器: {count}个 ({mode_display}, 初始值={value})
+或
+保持寄存器: {count}个 ({mode_display}, 范围={min}-{max})
+</code></pre>
+<p><strong>示例：</strong></p>
+<pre><code>线圈: 10个 (翻转值, 翻转时间=1000ms)
+离散输入: 10个 (固定值, 初始值=1)
+保持寄存器: 10个 (递增, 范围=0-10000)
+输入寄存器: 10个 (递减, 范围=1000-5000)
+</code></pre>
+<hr />
+<h2 id="22_1"><a class="toclink" href="#22_1">22. 寄存器单独配置规范</a></h2>
+<h3 id="221"><a class="toclink" href="#221">22.1 功能说明</a></h3>
+<p>系统支持对单个寄存器进行单独配置，设置后这些寄存器将跳过全局自动更新机制。</p>
+<p><strong>应用场景</strong>：<br />
+- 需要保持某些寄存器值不变，而其他寄存器自动变化<br />
+- 需要单独设置某些寄存器的固定值<br />
+- 需要禁用某些寄存器的自动更新（设置为"不处理"模式）</p>
+<h3 id="222"><a class="toclink" href="#222">22.2 配置界面</a></h3>
+<h4 id="2221"><a class="toclink" href="#2221">22.2.1 内存配置界面操作</a></h4>
+<p>在设备内存配置界面，支持两种配置方式：</p>
+<p><strong>1. 批量设置所有寄存器</strong><br />
+- 点击"设置全部寄存器"按钮<br />
+- 设置统一的配置参数<br />
+- <strong>注意</strong>：批量设置会覆盖之前所有单独配置的寄存器<br />
+- 确认对话框会提示"批量设置将覆盖所有单独配置的寄存器，确定继续吗？"</p>
+<p><strong>2. 设置选中的寄存器</strong><br />
+- 在寄存器列表中选择一个或多个寄存器<br />
+- 点击"设置选中寄存器"按钮<br />
+- 在对话框中选择模式：<br />
+  - <strong>固定值模式</strong>：设置固定值，该寄存器保持此值不变<br />
+  - <strong>不处理模式</strong>：跳过全局自动更新，保持当前值<br />
+- 点击"应用"完成配置</p>
+<h4 id="2222"><a class="toclink" href="#2222">22.2.2 模式选择规则</a></h4>
+<p><strong>布尔量寄存器（COILS/DISINPUT）</strong>：<br />
+- 可选模式：固定值、不处理<br />
+- 固定值模式：只能输入0或1<br />
+- 不处理模式：跳过自动更新，保持当前值</p>
+<p><strong>数值型寄存器（HOLDREG/INPUTREG）</strong>：<br />
+- 可选模式：固定值、不处理<br />
+- 固定值模式：可以输入0-65535的数值<br />
+- 不处理模式：跳过自动更新，保持当前值</p>
+<h3 id="223"><a class="toclink" href="#223">22.3 数据结构</a></h3>
+<p><strong>GUI层数据结构</strong>（<code>device.register_configs</code>）：</p>
+<pre><code class="language-python">device.register_configs = {
+    MemoryType.COILS: {
+        1: {'mode': 'fixed', 'value': 1},        # 地址1的线圈
+        5: {'mode': 'no_change'},                 # 地址5的线圈（不处理）
+    },
+    MemoryType.DISINPUT: {},
+    MemoryType.HOLDREG: {
+        40001: {'mode': 'fixed', 'value': 100},  # 地址40001的保持寄存器
+        40005: {'mode': 'no_change'},             # 地址40005的保持寄存器（不处理）
+    },
+    MemoryType.INPUTREG: {}
+}
+</code></pre>
+<p><strong>服务器层数据结构</strong>（<code>server_instance.register_configs</code>）：</p>
+<pre><code class="language-python">server_instance.register_configs = {
+    'coils': {
+        1: {'mode': 'fixed', 'value': 1},
+        5: {'mode': 'no_change'},
+    },
+    'disinput': {},
+    'holdreg': {
+        40001: {'mode': 'fixed', 'value': 100},
+        40005: {'mode': 'no_change'},
+    },
+    'inputreg': {}
+}
+</code></pre>
+<h3 id="224"><a class="toclink" href="#224">22.4 实现机制</a></h3>
+<h4 id="2241"><a class="toclink" href="#2241">22.4.1 同步机制</a></h4>
+<ol>
+<li><strong>GUI层配置</strong>：用户在内存配置界面操作，保存到<code>device.register_configs</code></li>
+<li><strong>同步到服务器</strong>：调用<code>_apply_register_config(device, mem_type, config, is_batch=False)</code>时，同步到服务器的<code>register_configs</code></li>
+<li><strong>跳过全局更新</strong>：服务器在<code>_update_memory_if_needed</code>中检查<code>register_configs</code>，跳过单独配置的寄存器</li>
+</ol>
+<h4 id="2242"><a class="toclink" href="#2242">22.4.2 批量设置覆盖规则</a></h4>
+<ul>
+<li>批量设置调用<code>set_change_mode</code>时，会清空<code>register_configs</code></li>
+<li>GUI层和服务器层的<code>register_configs</code>都会被清空</li>
+<li>所有寄存器恢复到全局自动更新模式</li>
+</ul>
+<h4 id="2243"><a class="toclink" href="#2243">22.4.3 跳过逻辑</a></h4>
+<p><strong>布尔量寄存器（COILS/DISINPUT）</strong>：</p>
+<pre><code class="language-python">for i in range(len(self.mem[mem_type])):
+    addr = i + 1  # COILS
+    # 或
+    addr = i + 10001  # DISINPUT
+    if addr in self.register_configs[mem_type]:
+        continue  # 跳过单独配置的寄存器
+    self.mem[mem_type][i] = new_value
+</code></pre>
+<p><strong>数值型寄存器（HOLDREG/INPUTREG）</strong>：</p>
+<pre><code class="language-python">for i in range(0, len(self.mem[mem_type]), 2):
+    if mem_type == 'holdreg':
+        addr = (i // 2) + 40001
+    else:  # inputreg
+        addr = (i // 2) + 30001
+    if addr in self.register_configs[mem_type]:
+        continue  # 跳过单独配置的寄存器
+    self.mem[mem_type][i:i+2] = value_bytes
+</code></pre>
+<h3 id="225"><a class="toclink" href="#225">22.5 使用示例</a></h3>
+<p><strong>示例1：混合配置场景</strong></p>
+<pre><code class="language-python"># 全局配置：所有保持寄存器为递增模式（0-10000）
+device.memory_config[MemoryType.HOLDREG] = {
+    'mode': 'increment',
+    'min': 0,
+    'max': 10000
+}
+
+# 单独配置：地址40001保持固定值100
+device.register_configs[MemoryType.HOLDREG][40001] = {
+    'mode': 'fixed',
+    'value': 100
+}
+
+# 单独配置：地址40002不处理，保持当前值
+device.register_configs[MemoryType.HOLDREG][40002] = {
+    'mode': 'no_change'
+}
+
+# 结果：
+# - 地址40001：固定值100（不变）
+# - 地址40002：不处理（保持当前值）
+# - 其他地址：自动递增（0-10000循环）
+</code></pre>
+<p><strong>示例2：完全禁用自动更新</strong></p>
+<pre><code class="language-python"># 全局配置：所有线圈为翻转模式
+device.memory_config[MemoryType.COILS] = {
+    'mode': 'flip',
+    'flip_time': 1000
+}
+
+# 单独配置：所有线圈不处理
+for addr in range(1, 101):
+    device.register_configs[MemoryType.COILS][addr] = {
+        'mode': 'no_change'
+    }
+
+# 结果：所有线圈都跳过翻转，保持当前值
+</code></pre>
+<h3 id="226"><a class="toclink" href="#226">22.6 注意事项</a></h3>
+<ol>
+<li><strong>优先级</strong>：单独配置 &gt; 全局配置</li>
+<li><strong>批量设置</strong>：批量设置会清空所有单独配置</li>
+<li><strong>不处理模式</strong>：<code>no_change</code>模式的寄存器不参与自动更新，但可以被客户端写入</li>
+<li><strong>固定值模式</strong>：<code>fixed</code>模式的寄存器保持固定值，客户端可以覆盖</li>
+<li><strong>DHCP设备</strong>：每个TCP连接独立维护<code>register_configs</code></li>
+<li><strong>内存映射</strong>：单独配置的寄存器地址是完整的Modbus地址（如40001），不是索引</li>
+</ol>
+<h3 id="227"><a class="toclink" href="#227">22.7 必须遵守的规则</a></h3>
+<ol>
+<li><strong>同步更新</strong>：GUI层配置必须同步到服务器层的<code>register_configs</code></li>
+<li><strong>批量覆盖</strong>：批量设置时必须清空<code>register_configs</code></li>
+<li><strong>跳过逻辑</strong>：全局更新时必须检查<code>register_configs</code>，跳过单独配置的寄存器</li>
+<li><strong>地址转换</strong>：单独配置使用完整Modbus地址，全局更新时需正确计算地址</li>
+<li><strong>确认提示</strong>：批量设置时必须提示用户会覆盖单独配置</li>
+</ol>
+<hr />
+<h2 id="23"><a class="toclink" href="#23">23. 全局计时器与寄存器自动变化规范</a></h2>
+<h3 id="221_1"><a class="toclink" href="#221_1">22.1 设计原则</a></h3>
+<p>系统采用<strong>全局计时器 + 延迟更新</strong>策略，实现寄存器值自动变化功能：<br />
+- <strong>单一全局计时器</strong>：所有设备共享一个全局计时器线程<br />
+- <strong>延迟更新策略</strong>：只在客户端读取寄存器时检查是否需要更新，避免后台持续更新<br />
+- <strong>按需计算</strong>：没有读取请求时完全不消耗CPU资源</p>
+<p><strong>核心优势</strong>：<br />
+- ✅ 零额外线程开销（仅1个全局计时器线程）<br />
+- ✅ 零CPU空闲消耗（仅在有读取请求时计算）<br />
+- ✅ 支持大规模部署（1000+设备）无性能瓶颈<br />
+- ✅ 统一时间基准，保证所有设备同步更新</p>
+<h3 id="222-globaltimer"><a class="toclink" href="#222-globaltimer">22.2 全局计时器实现（GlobalTimer）</a></h3>
+<p><strong>核心特性</strong>：<br />
+- <strong>单例模式</strong>：全局唯一实例<br />
+- <strong>线程安全</strong>：使用RLock保护计数值<br />
+- <strong>高精度计时</strong>：默认10ms精度，可配置<br />
+- <strong>自动启动</strong>：系统启动时自动启动计时器</p>
+<p><strong>API接口</strong>：</p>
+<pre><code class="language-python"># 获取当前计数值
+count = GlobalTimer().get_count()
+
+# 计算时间差（计数单位）
+elapsed = GlobalTimer().get_elapsed(last_count)
+
+# 计算时间差（毫秒）
+elapsed_ms = GlobalTimer().get_elapsed_ms(last_count)
+</code></pre>
+<p><strong>计时器精度</strong>：<br />
+- 默认精度：10ms<br />
+- 运行时长：584年（64位整数，10ms精度）<br />
+- 计数器溢出：无需处理（64位自动循环）</p>
+<h3 id="223_1"><a class="toclink" href="#223_1">22.3 寄存器变化模式实现</a></h3>
+<h4 id="2231"><a class="toclink" href="#2231">22.3.1 变化模式配置</a></h4>
+<p>每个设备（CModbusServer和ScapyTCPConnection）必须维护以下属性：</p>
+<pre><code class="language-python"># 变化模式配置
+self.change_modes = {
+    'coils': {'mode': 'fixed', 'value': 1, 'flip_time': 1000},
+    'disinput': {'mode': 'fixed', 'value': 1, 'flip_time': 1000},
+    'holdreg': {'mode': 'fixed', 'value': 136, 'min': 0, 'max': 65535, 'step': 100},
+    'inputreg': {'mode': 'fixed', 'value': 136, 'min': 0, 'max': 65535, 'step': 100}
+}
+
+# 上次更新计数值
+self.last_update_count = {
+    'coils': None,
+    'disinput': None,
+    'holdreg': None,
+    'inputreg': None
+}
+
+# 附加状态
+self.flip_state = {'coils': False, 'disinput': False}
+self.current_values = {'holdreg': 0, 'inputreg': 0}
+</code></pre>
+<h4 id="2232"><a class="toclink" href="#2232">22.3.2 变化模式逻辑</a></h4>
+<p><strong>布尔量寄存器（COILS/DISINPUT）翻转模式</strong>：<br />
+- 每隔<code>flip_time</code>毫秒，所有线圈值在0和1之间翻转<br />
+- 状态使用<code>flip_state</code>字典记录</p>
+<p><strong>数值型寄存器（HOLDREG/INPUTREG）递增/递减模式</strong>：<br />
+- 每隔<code>step</code>毫秒，所有寄存器值递增或递减<br />
+- 递增：到达最大值后从最小值重新开始<br />
+- 递减：到达最小值后从最大值重新开始<br />
+- 使用取模运算实现循环：<code>(current ± times) % (max + 1)</code></p>
+<h4 id="2233"><a class="toclink" href="#2233">22.3.3 延迟更新机制</a></h4>
+<p><strong>实现位置</strong>：<br />
+- <strong>CModbusServer</strong>：在<code>_getrespdata(funcode, funcdata)</code>方法中调用<br />
+- <strong>ScapyTCPConnection</strong>：在<code>_get_modbus_response(func_code, func_data)</code>方法中调用</p>
+<p><strong>更新流程</strong>：</p>
+<pre><code class="language-python">def _getrespdata(self, funcode, funcdata):
+    # 1. 确定内存类型
+    if funcode in [1, 5, 15]:
+        mem_type = 'coils'
+    elif funcode in [2]:
+        mem_type = 'disinput'
+    elif funcode in [4]:
+        mem_type = 'inputreg'
+    elif funcode in [3, 6, 16]:
+        mem_type = 'holdreg'
+
+    # 2. 根据全局计时器更新内存（延迟更新）
+    self._update_memory_if_needed(mem_type)
+
+    # 3. 继续正常的Modbus处理逻辑
+    ...
+</code></pre>
+<p><strong>更新判断逻辑</strong>（<code>_update_memory_if_needed</code>）：</p>
+<pre><code class="language-python">def _update_memory_if_needed(self, mem_type):
+    config = self.change_modes[mem_type]
+    mode = config['mode']
+
+    # 固定值模式不需要更新
+    if mode == 'fixed':
+        return
+
+    # 获取时间差
+    last_count = self.last_update_count[mem_type]
+    timer = GlobalTimer()
+    elapsed_ms = timer.get_elapsed_ms(last_count)
+
+    # 布尔量翻转模式
+    if mem_type in ['coils', 'disinput'] and mode == 'flip':
+        if elapsed_ms &gt;= config['flip_time']:
+            self.flip_state[mem_type] = not self.flip_state[mem_type]
+            # 更新所有位
+            new_value = 1 if self.flip_state[mem_type] else 0
+            for i in range(len(self.mem[mem_type])):
+                self.mem[mem_type][i] = new_value
+            # 更新计数值
+            self.last_update_count[mem_type] = timer.get_count()
+
+    # 数值型递增/递减模式
+    elif mem_type in ['holdreg', 'inputreg'] and mode in ['increment', 'decrement']:
+        if elapsed_ms &gt;= config['step']:
+            times = int(elapsed_ms // config['step'])
+            current = self.current_values[mem_type]
+
+            if mode == 'increment':
+                current = (current + times) % (config['max'] + 1)
+            elif mode == 'decrement':
+                current = (current - times) % (config['max'] + 1)
+
+            self.current_values[mem_type] = current
+
+            # 更新所有寄存器
+            value_bytes = struct.pack('&gt;H', current &amp; 0xFFFF)
+            for i in range(0, len(self.mem[mem_type]), 2):
+                self.mem[mem_type][i:i+2] = value_bytes
+
+            # 更新计数值
+            self.last_update_count[mem_type] = timer.get_count()
+</code></pre>
+<h3 id="224-gui"><a class="toclink" href="#224-gui">22.4 GUI启动流程</a></h3>
+<p><strong>启动全局计时器</strong>（<code>sim_gui.__init__</code>）：</p>
+<pre><code class="language-python"># 启动全局计时器（用于寄存器变化模式）
+GlobalTimer().start()
+self.log(&quot;全局计时器已启动（精度：10ms）&quot;)
+</code></pre>
+<p><strong>设置变化模式</strong>（<code>sim_gui._start_device</code>）：</p>
+<pre><code class="language-python"># 设备启动后，应用变化模式配置
+if hasattr(device, 'memory_config') and device.memory_config:
+    self._apply_change_modes(device.server_instance, device.memory_config)
+</code></pre>
+<p><strong>变化模式应用方法</strong>（<code>sim_gui._apply_change_modes</code>）：<br />
+- 遍历<code>memory_config</code>中的4种内存类型<br />
+- 调用服务器的<code>set_change_mode(mem_type, mode, **params)</code>方法<br />
+- 静态IP设备：直接设置到服务器实例<br />
+- DHCP设备：设置到所有连接的<code>ScapyTCPConnection</code>实例</p>
+<h3 id="225_1"><a class="toclink" href="#225_1">22.5 性能特性</a></h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>传统方案（每设备1线程）</th>
+<th>全局计时器方案</th>
+<th>改进</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>线程数</td>
+<td>1000（1000设备）</td>
+<td>1</td>
+<td>减少99.9%</td>
+</tr>
+<tr>
+<td>CPU开销</td>
+<td>&gt;50%</td>
+<td>&lt;0.1%</td>
+<td>减少99.8%</td>
+</tr>
+<tr>
+<td>内存开销</td>
+<td>~100MB</td>
+<td>~16KB</td>
+<td>减少99.98%</td>
+</tr>
+<tr>
+<td>适用规模</td>
+<td>&lt;100设备</td>
+<td>10000+设备</td>
+<td>提升100倍</td>
+</tr>
+</tbody>
+</table>
+<h3 id="226_1"><a class="toclink" href="#226_1">22.6 线程安全保证</a></h3>
+<p><strong>全局计时器线程安全</strong>：<br />
+- 使用<code>threading.RLock()</code>保护<code>current_count</code><br />
+- 所有<code>get_count()</code>、<code>get_elapsed()</code>操作都在锁保护下执行</p>
+<p><strong>设备内存更新线程安全</strong>：<br />
+- 静态IP设备：内存更新在Modbus请求处理线程中（天然线程隔离）<br />
+- DHCP设备：每个连接独立处理，无共享状态</p>
+<p><strong>关键原则</strong>：<br />
+- ✅ 无共享可变状态（除全局计时器外）<br />
+- ✅ 无死锁风险（RLock可重入）<br />
+- ✅ 无竞态条件（计数器单向递增）</p>
+<h3 id="227_1"><a class="toclink" href="#227_1">22.7 首次读取处理</a></h3>
+<p><strong>特殊情况</strong>：<br />
+- 首次读取时<code>last_update_count[mem_type] = None</code><br />
+- <code>get_elapsed(None)</code>返回0<br />
+- 首次不更新寄存器，仅返回初始值</p>
+<p><strong>实现</strong>：</p>
+<pre><code class="language-python">last_count = self.last_update_count[mem_type]
+timer = GlobalTimer()
+elapsed_ms = timer.get_elapsed_ms(last_count)  # None返回0
+
+# elapsed_ms = 0，不满足更新条件，直接返回初始值
+</code></pre>
+<h3 id="228"><a class="toclink" href="#228">22.8 必须遵守的规则</a></h3>
+<ol>
+<li><strong>单一计时器</strong>：全局只允许1个计时器线程，使用单例模式</li>
+<li><strong>延迟更新</strong>：仅在处理Modbus读取请求时检查更新，禁止后台持续更新</li>
+<li><strong>模式独立</strong>：每种寄存器类型独立配置变化模式和参数</li>
+<li><strong>状态同步</strong>：所有设备共享同一时间基准，保证更新同步</li>
+<li><strong>线程安全</strong>：所有共享状态必须使用锁保护</li>
+<li><strong>溢出处理</strong>：64位计数器无需处理溢出，自然循环</li>
+<li><strong>初始状态</strong>：首次读取返回初始值，不触发更新</li>
+</ol>
+<hr />
+<h2 id="24"><a class="toclink" href="#24">24. 批量操作规范</a></h2>
+<h3 id="241"><a class="toclink" href="#241">24.1 支持的批量操作</a></h3>
+<p>批量操作对话框支持以下3种操作：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>操作类型</th>
+<th>功能说明</th>
+<th>适用设备状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td>启动设备</td>
+<td>启动一个或多个设备</td>
+<td>未启动</td>
+</tr>
+<tr>
+<td></td>
+<td>停止设备</td>
+<td>停止一个或多个设备</td>
+<td>已启动</td>
+</tr>
+<tr>
+<td></td>
+<td>删除设备</td>
+<td>删除一个或多个设备</td>
+<td>任意状态</td>
+</tr>
+</tbody>
+</table>
+<h3 id="242"><a class="toclink" href="#242">24.2 操作流程</a></h3>
+<ol>
+<li>
+<p><strong>打开批量操作对话框</strong><br />
+   - 点击"批量操作"按钮<br />
+   - 对话框显示设备列表和操作选项</p>
+</li>
+<li>
+<p><strong>选择操作类型</strong><br />
+   - 点击单选按钮选择操作类型<br />
+   - 设备列表根据操作类型自动过滤</p>
+</li>
+<li>
+<p><strong>选择设备</strong><br />
+   - 在设备列表中选择一个或多个设备<br />
+   - 支持"全选"和"取消全选"按钮</p>
+</li>
+<li>
+<p><strong>执行操作</strong><br />
+   - 点击"执行"按钮<br />
+   - 显示二次确认对话框<br />
+   - 批量执行选中设备的操作</p>
+</li>
+</ol>
+<h3 id="243"><a class="toclink" href="#243">24.3 设备过滤规则</a></h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>操作类型</th>
+<th>可操作设备状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td>启动设备</td>
+<td>仅显示"未启动"状态的设备</td>
+</tr>
+<tr>
+<td></td>
+<td>停止设备</td>
+<td>仅显示非"未启动"状态的设备（未通信/未获取IP/通信中）</td>
+</tr>
+<tr>
+<td></td>
+<td>删除设备</td>
+<td>显示所有设备</td>
+</tr>
+</tbody>
+</table>
+<h3 id="244"><a class="toclink" href="#244">24.4 二次确认规则</a></h3>
+<p>每次批量操作前都必须进行二次确认：</p>
+<ul>
+<li><strong>启动设备</strong>："确定要启动 {count} 个设备吗？"</li>
+<li><strong>停止设备</strong>："确定要停止 {count} 个设备吗？"</li>
+<li><strong>删除设备</strong>："确定要删除 {count} 个设备吗？此操作不可撤销！"</li>
+</ul>
+<h3 id="245"><a class="toclink" href="#245">24.5 批量删除特殊规则</a></h3>
+<ul>
+<li>批量删除前必须停止设备</li>
+<li>删除成功后自动从设备列表中移除</li>
+<li>删除失败（如设备正在通信）会记录日志并跳过</li>
+<li>删除完成后显示成功和失败统计</li>
+</ul>
+<h3 id="246"><a class="toclink" href="#246">24.6 批量启动特殊规则</a></h3>
+<ul>
+<li>启动失败的设备会记录错误日志</li>
+<li>启动成功的设备状态更新为"未通信"或"未获取IP"</li>
+<li>显示成功和失败统计</li>
+</ul>
+<h3 id="247"><a class="toclink" href="#247">24.7 批量停止特殊规则</a></h3>
+<ul>
+<li>停止所有已启动的设备</li>
+<li>释放网络资源</li>
+<li>设备状态恢复为"未启动"</li>
+<li>显示成功和失败统计</li>
+</ul>
+<h3 id="248"><a class="toclink" href="#248">24.8 必须遵守的规则</a></h3>
+<ol>
+<li><strong>过滤显示</strong>：设备列表必须根据操作类型正确过滤</li>
+<li><strong>二次确认</strong>：每次批量操作前必须二次确认</li>
+<li><strong>错误处理</strong>：批量操作失败必须记录日志，不影响其他设备</li>
+<li><strong>统计反馈</strong>：操作完成后必须显示成功和失败统计</li>
+<li><strong>界面刷新</strong>：操作完成后必须刷新设备列表</li>
+</ol>
+<hr />
+<h2 id="25"><a class="toclink" href="#25">25. 版本控制规范</a></h2>
+<h3 id="201_1"><a class="toclink" href="#201_1">20.1 版本号格式</a></h3>
+<p><code>v{主版本}.{次版本}.{修订号}</code><br />
+示例：v1.0.0</p>
+<h3 id="202_1"><a class="toclink" href="#202_1">20.2 更新记录</a></h3>
+<p>每次重大修改必须记录：<br />
+- 修改日期<br />
+- 修改内容<br />
+- 修改人<br />
+- 影响范围</p>
+<hr />
+<h2 id="_3"><a class="toclink" href="#_3">附录：常见问题与解决方案</a></h2>
+<h3 id="a1-xml"><a class="toclink" href="#a1-xml">A.1 XML导入失败</a></h3>
+<p><strong>问题</strong>：导入XML时提示"文件格式错误"<br />
+<strong>解决</strong>：检查XML根节点是否为<code>&lt;NIICADEVICE&gt;</code>或<code>&lt;CMDBDeviceCollection&gt;</code></p>
+<h3 id="a2"><a class="toclink" href="#a2">A.2 设备启动失败</a></h3>
+<p><strong>问题</strong>：DHCP设备启动后一直显示"未获取IP"<br />
+<strong>解决</strong>：<br />
+1. 检查网络中是否有DHCP服务器<br />
+2. 检查网络接口是否正确<br />
+3. 检查防火墙是否阻止DHCP通信</p>
+<h3 id="a3"><a class="toclink" href="#a3">A.3 内存配置不生效</a></h3>
+<p><strong>问题</strong>：修改内存配置后设备寄存器值未变化<br />
+<strong>解决</strong>：<br />
+1. 确认已点击"应用配置"按钮<br />
+2. 确认设备已启动<br />
+3. 检查设备是否为DHCP类型（需要活跃连接）</p>
+<h3 id="a4"><a class="toclink" href="#a4">A.4 设备名称冲突</a></h3>
+<p><strong>问题</strong>：批量创建时提示"设备名称已被使用"<br />
+<strong>解决</strong>：<br />
+1. 检查设备名称前缀是否已存在<br />
+2. 使用不同的前缀<br />
+3. 等待旧设备释放名称</p>
+<hr />
+<h2 id="_4"><a class="toclink" href="#_4">修订历史</a></h2>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>修改内容</th>
+<th>修改人</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2025-04-13</td>
+<td>初始版本，基于项目总结和代码分析创建</td>
+<td>AI Assistant</td>
+</tr>
+<tr>
+<td>v1.1</td>
+<td>2025-04-15</td>
+<td>新增网卡确认机制规范、更新寄存器变化模式规范（支持翻转值和递减模式）</td>
+<td>AI Assistant</td>
+</tr>
+<tr>
+<td>v1.2</td>
+<td>2025-04-16</td>
+<td>新增寄存器单独配置规范、新增批量操作规范</td>
+<td>AI Assistant</td>
+</tr>
+<tr>
+<td>v1.3</td>
+<td>2025-04-17</td>
+<td>新增DHCP续约模式规范（协议模式RFC 2131 + 配置模式）</td>
+<td>AI Assistant</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_5"><a class="toclink" href="#_5">重要提示</a></h2>
+<ol>
+<li><strong>强制遵守</strong>：本守则是强制性的，所有修改必须符合规范</li>
+<li><strong>优先级</strong>：XML配置内存计算规范为最高优先级，必须严格实现</li>
+<li><strong>向后兼容</strong>：新功能必须保证向后兼容</li>
+<li><strong>测试验证</strong>：修改后必须进行充分测试</li>
+<li><strong>文档更新</strong>：重大修改需同步更新本文档</li>
+</ol>
+<hr />
+<p><strong>文档维护</strong>：如有疑问或建议，请联系项目维护团队<br />
+<strong>最后更新</strong>：2025-04-17<br />
+<strong>适用版本</strong>：CM941Sim v1.3+</p>
+        </div>
+    </div>
+</body>
+</html>

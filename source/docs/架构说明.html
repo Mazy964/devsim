@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>架构说明</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            line-height: 1.8;
+            color: #333;
+            background-color: #f9f9f9;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        h1, h2, h3, h4 {
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #2980b9;
+            text-align: center;
+            border-bottom: 3px solid #2980b9;
+        }
+
+        h2 {
+            font-size: 1.8em;
+        }
+
+        h3 {
+            font-size: 1.4em;
+            border-bottom: 1px solid #bdc3c7;
+        }
+
+        p {
+            margin: 15px 0;
+            text-indent: 2em;
+        }
+
+        ul, ol {
+            margin: 15px 0 15px 30px;
+        }
+
+        li {
+            margin: 5px 0;
+        }
+
+        /* 目录样式 */
+        .toc-container {
+            background-color: #ecf0f1;
+            border-left: 5px solid #3498db;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .toc-container h2 {
+            color: #2c3e50;
+            font-size: 1.5em;
+            border-bottom: none;
+            margin-top: 0;
+        }
+
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+
+        .toc li {
+            margin: 8px 0;
+            padding-left: 10px;
+        }
+
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .toc a:hover {
+            color: #e74c3c;
+            text-decoration: underline;
+        }
+
+        .toc ul ul {
+            padding-left: 25px;
+        }
+
+        /* 代码块样式 */
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "Courier New", monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+
+        /* 表格样式 */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        th, td {
+            border: 1px solid #bdc3c7;
+            padding: 12px;
+            text-align: left;
+            text-indent: 0;
+        }
+
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+
+        tr:nth-child(even) {
+            background-color: #ecf0f1;
+        }
+
+        tr:hover {
+            background-color: #d5dbdb;
+        }
+
+        /* 强调样式 */
+        strong {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        em {
+            font-style: italic;
+            color: #8e44ad;
+        }
+
+        /* 锚点偏移，防止被导航栏遮挡 */
+        [id] {
+            scroll-margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>架构说明</h1>
+
+        <!-- 目录 -->
+        
+
+        <!-- 主要内容 -->
+        <div class="content">
+            <h1 id="cm941sim"><a class="toclink" href="#cm941sim">CM941Sim 架构说明（前后端分层 + 接口互联）</a></h1>
+<blockquote>
+<p><strong>关于名字</strong>：本工程原名 <strong>CMDBServer</strong>（他人提供，旧交付物 <code>CMDBServer_v1.6.7 ~ v1.7.9.exe</code>）。<br />
+2026-09 起独立为 <strong>CM941Sim</strong>，版本从 <strong>v1.0.0</strong> 重新计数。改名映射：<br />
+<code>CMDB_GUI.py → sim_gui.py</code>、<code>cmdb_logger.py → sim_logger.py</code>、<code>CMDBServer.spec → CM941Sim.spec</code>、<br />
+日志 <code>cmdb_server.log → cm941sim.log</code>、环境变量 <code>CMDBSERVER_LOG_* → CM941SIM_LOG_*</code>。<br />
+下文出现的 <code>CMDBServer_v1.x</code> 均指<strong>旧的交付 exe</strong>（历史形态）。</p>
+<p>本轮改造目标：<strong>严格区分前后端，各功能通过接口互联，能复用的模块直接复用</strong>。<br />
+采用"两步走"方案（已确认）：<strong>本轮先把进程内分层与接口契约做实，并预留传输层</strong>；<br />
+将来若要真的分进程 / 换 Web 前端，只加传输适配，不动后端。</p>
+</blockquote>
+<hr />
+<h2 id="1"><a class="toclink" href="#1">1. 分层总览</a></h2>
+<pre><code>┌───────────────────────── 前端（可替换） ─────────────────────────┐
+│  sim_gui.py（tkinter）        命令行 / 脚本        未来的 Web 前端 │
+│  只做：界面、对话框、进度、显示；不造 server、不碰 devices.json     │
+└───────────────┬─────────────────────────────┬───────────────────┘
+                │ 进程内直接调用                │ HTTP/JSON（可选，已就绪）
+                ▼                             ▼
+        core/api.py  BackendAPI        adapters/http_api.py
+        （唯一门面，前端唯一入口）        （POST /rpc、GET /contract）
+                │                             │
+                └──────────┬──────────────────┘
+                           ▼
+┌───────────────────── 后端 core/（不 import tkinter） ─────────────────────┐
+│ device_manager.py  设备登记表 + 生命周期 + 状态计算 + 持久化调度           │
+│ memory_service.py  内存初始化/XML内存计算/变化模式/单寄存器配置/地址映射     │
+│ network_service.py 网卡 IP 增删（netsh）                                  │
+│ xml_service.py     NIICA XML 结构互转                                     │
+│ events.py          事件总线（后端 → 前端 的通知）                          │
+│ models.py          领域模型（DeviceInfo/DeviceStatus/DeviceType/MemoryType）│
+│ rpc.py             传输层接口契约（方法注册表 + 分发 + 契约描述）            │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ 直接复用（未重写）
+                ▼
+  modbus_framing.py（分帧/异常码） · sim_logger.py（日志）
+  CModbusServer.py / CDHCPModbusServer.py（Modbus 从站实现） · device_store.py（清单序列化）
+</code></pre>
+<hr />
+<h2 id="2"><a class="toclink" href="#2">2. 前后端职责边界</a></h2>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>前端（GUI）</th>
+<th>后端（core）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备登记表</td>
+<td><strong>只读</strong>（<code>self.devices = backend.devices.devices</code>）</td>
+<td>唯一写入方（<code>add/remove/clear</code>）</td>
+</tr>
+<tr>
+<td>创建设备</td>
+<td>对话框收集参数 + 进度条</td>
+<td><code>create_static_device</code> / <code>create_dhcp_device</code>（含内存初始化）</td>
+</tr>
+<tr>
+<td>启动 / 停止 / 删除</td>
+<td>二次确认、错误弹窗、刷新列表</td>
+<td><code>start</code> / <code>stop</code> / <code>delete</code>（含服务器实例装配、变化模式、单独寄存器重放）</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>定时/事件触发刷新显示</td>
+<td><code>refresh_statuses()</code> / <code>update_device_status()</code>（算 IP、连接数、状态枚举）</td>
+</tr>
+<tr>
+<td>内存与寄存器</td>
+<td>表格显示、编辑对话框</td>
+<td>内存读写、变化模式、单寄存器配置、地址映射维护</td>
+</tr>
+<tr>
+<td>配置导入导出</td>
+<td>文件对话框、确认框、树刷新</td>
+<td>XML 结构与内存的转换（<code>xml_service</code>）</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>日志框显示（订阅回调）</td>
+<td><code>sim_logger</code>（轮转、刷盘、级别）</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td>菜单/提示</td>
+<td><code>device_store</code> + <code>DeviceManager.save/load/restore</code></td>
+</tr>
+<tr>
+<td>通知</td>
+<td>订阅事件后刷新界面</td>
+<td>广播 <code>device_added</code> / <code>device_state_changed</code> / <code>device_removed</code> / <code>devices_saved</code> / <code>devices_restored</code> / <code>memory_changed</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>验收指标（已达成）</strong>：GUI 里 <code>device.server_instance = ...</code> 赋值点 <strong>0 处</strong>、<code>self.devices[...] = ...</code> 写入点 <strong>0 处</strong>；<br />
+<code>sim_gui.py</code> 由 6198 行降到 4549 行，后端 <code>core/ + adapters/</code> 共 2658 行。</p>
+<hr />
+<h2 id="3-corerpcpy"><a class="toclink" href="#3-corerpcpy">3. 接口契约（<code>core/rpc.py</code>）</a></h2>
+<p>前端与后端之间的"接口"是一张方法表：方法名 <code>域.动作</code>，参数与返回值都是 JSON 可序列化的。<br />
+进程内前端调 <code>BackendAPI</code> 的对应方法，HTTP 前端调 <code>POST /rpc {"method": ..., "params": {...}}</code>——<strong>同一套语义</strong>。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>system.info</code> / <code>system.contract</code> / <code>system.refresh</code></td>
+<td>版本与统计 / 接口清单 / 刷新状态</td>
+</tr>
+<tr>
+<td><code>system.cleanup_ips</code> / <code>system.interface_dhcp</code></td>
+<td>退出清理后端加的网卡 IP / 该网卡是否 DHCP 获取（建静态设备前提示）</td>
+</tr>
+<tr>
+<td><code>devices.list</code> / <code>devices.get</code></td>
+<td>设备与状态快照</td>
+</tr>
+<tr>
+<td><code>devices.create_static</code> / <code>devices.create_dhcp</code></td>
+<td>创建设备（不启动）</td>
+</tr>
+<tr>
+<td><code>devices.start</code> / <code>devices.stop</code> / <code>devices.delete</code></td>
+<td>单台生命周期</td>
+</tr>
+<tr>
+<td><code>devices.start_all</code> / <code>devices.stop_all</code></td>
+<td>批量生命周期</td>
+</tr>
+<tr>
+<td><code>memory.read</code> / <code>memory.write</code></td>
+<td>读写内存（布尔量 → 0/1，寄存器 → 0-65535）</td>
+</tr>
+<tr>
+<td><code>memory.set_change_mode</code></td>
+<td>设置某类寄存器的变化模式</td>
+</tr>
+<tr>
+<td><code>memory.set_register_config</code></td>
+<td>设置单个寄存器的单独配置（fixed / no_change）</td>
+</tr>
+<tr>
+<td><code>persistence.save</code> / <code>persistence.load</code> / <code>persistence.restore</code></td>
+<td>设备清单保存/读取/恢复</td>
+</tr>
+</tbody>
+</table>
+<p>错误统一为 <code>RpcError(code, message)</code>：<code>unknown_method</code> / <code>invalid_params</code> / <code>no_saved_config</code> / <code>internal_error</code>，<br />
+由传输层翻译成错误响应，后端内部异常不会直接抛给前端。<br />
+<code>GET /contract</code> 输出机器可读的接口清单（方法、参数、事件主题），可用于前端能力探测或生成文档。</p>
+<hr />
+<h2 id="4"><a class="toclink" href="#4">4. 怎么用</a></h2>
+<h3 id="41-gui"><a class="toclink" href="#41-gui">4.1 GUI（原有方式，行为不变）</a></h3>
+<pre><code class="language-bat">CMDBServer_v1.7.9.exe            :: 打包版
+python scripts\run_gui.py        :: 源码运行（在项目根目录下执行）
+</code></pre>
+<h3 id="42"><a class="toclink" href="#42">4.2 纯后端（无界面运行，本轮新增能力）</a></h3>
+<pre><code class="language-bat">set PYTHONPATH=src
+python -m adapters.http_api --port 8788
+:: 接口清单:  http://127.0.0.1:8788/contract
+:: 健康检查:  http://127.0.0.1:8788/health
+:: 调用示例:
+curl -X POST http://127.0.0.1:8788/rpc -H &quot;Content-Type: application/json&quot; ^
+     -d &quot;{\&quot;method\&quot;:\&quot;devices.create_static\&quot;,\&quot;params\&quot;:{\&quot;addr\&quot;:\&quot;192.168.1.10\&quot;,\&quot;port\&quot;:502}}&quot;
+</code></pre>
+<p>默认只监听 <code>127.0.0.1</code>（本机），不对外暴露；要远程使用请自行加鉴权与防火墙策略。</p>
+<h3 id="43"><a class="toclink" href="#43">4.3 进程内脚本调用</a></h3>
+<pre><code class="language-python">from core.api import BackendAPI
+
+api = BackendAPI(interface_provider=lambda: &quot;以太网&quot;)
+api.events.subscribe('device_state_changed', lambda **kw: print(kw['device'].name, kw['status']))
+device = api.create_static_device('192.168.1.10', 502, memory_config={...})
+api.start_device(device.device_id)
+api.write_memory(device.device_id, 'holdreg', 0, [1, 2, 3])
+api.save_devices()
+</code></pre>
+<hr />
+<h2 id="5"><a class="toclink" href="#5">5. 复用了哪些现成模块（没有重复造）</a></h2>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>复用方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>modbus_framing.py</code></td>
+<td>两条链路（静态 socket / DHCP 嗅探）共用分帧与异常码</td>
+</tr>
+<tr>
+<td><code>sim_logger.py</code></td>
+<td>前端、后端、HTTP 适配器共用同一日志（轮转、刷盘、级别）</td>
+</tr>
+<tr>
+<td><code>CModbusServer.py</code> / <code>CDHCPModbusServer.py</code></td>
+<td>后端在 <code>DeviceManager._start_device</code> 里按设备类型实例化（延迟导入，保持 backend 可无 scapy 导入）</td>
+</tr>
+<tr>
+<td><code>device_store.py</code></td>
+<td>持久化逻辑不动，由 <code>DeviceManager.save/load/restore</code> 调度</td>
+</tr>
+<tr>
+<td><code>version.py</code></td>
+<td>版本号单一来源：GUI 标题、后端 <code>system.info</code>、exe 文件属性、打包命名共用</td>
+</tr>
+<tr>
+<td><code>virtual_net.py</code></td>
+<td><strong>DHCP 虚拟设备共用的网络嗅探层</strong>：同接口 1 个 ARP 嗅探 + 每 (接口,端口) 1 个 TCP 嗅探，按目的 IP 表分发。所有 DHCP 设备复用，不再各开嗅探器（见 §6.6）</td>
+</tr>
+</tbody>
+</table>
+<p>同时<strong>消除了一处真实重复</strong>：GUI 原来有 4 个方法各自实现"启动/停止设备"（单台、批量各一套），<br />
+而且两条路径构造的 DHCP 内存配置不一致（单台那条带地址映射 <code>*_map</code>，批量那条没带 →<br />
+XML 设备走批量入口会丢地址映射）。现在统一走 <code>DeviceManager.start/stop</code>，顺带修掉了这个隐患。</p>
+<hr />
+<h2 id="6"><a class="toclink" href="#6">6. 边界规则与强制机制（"各层不互相影响"）</a></h2>
+<p>分层如果只靠自觉，早晚会被改回耦合。下面这些<strong>规则</strong>已经用代码和测试固化，越界会立刻报红。</p>
+<h3 id="61"><a class="toclink" href="#61">6.1 规则</a></h3>
+<table>
+<thead>
+<tr>
+<th>规则</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前端只能 <code>from core.api import ...</code></td>
+<td>门面（<code>BackendAPI</code>）与领域模型都从这一处导出；<strong>禁止</strong>前端 import <code>core.*</code> 的内部模块、<code>CModbusServer</code>/<code>CDHCPModbusServer</code>、<code>device_store</code>、<code>global_timer</code>、<code>handler</code>、<code>modbus_framing</code></td>
+</tr>
+<tr>
+<td>后端与适配层<strong>禁止</strong> import <code>tkinter</code>/<code>sim_gui</code></td>
+<td>后端必须能在无图形环境下独立跑</td>
+</tr>
+<tr>
+<td>依赖方向单向</td>
+<td><code>adapters → core</code>、<code>前端 → core.api</code>；<code>core</code> 不得 import <code>adapters</code></td>
+</tr>
+<tr>
+<td>前端不得写后端状态</td>
+<td>登记表对前端是 <strong>只读视图</strong>（<code>MappingProxyType</code>），写入直接抛 <code>TypeError</code></td>
+</tr>
+<tr>
+<td>前端不得<strong>直接改</strong>后端域对象</td>
+<td>不给 <code>device.memory_config/register_configs/device_memory/xml_config/address_maps/name/response_delay/server_instance</code> 赋值或下标赋值，也不在上面调 <code>pop/clear/update/append/setdefault</code>；要改就调 <code>BackendAPI</code> 的写侧接口</td>
+</tr>
+<tr>
+<td>前端只看到<strong>副本</strong></td>
+<td><code>get_memory_config</code> / <code>get_register_configs</code> / <code>get_address_maps</code> / <code>get_xml_config</code> 一律返回副本，前端改副本不影响后端；内存配置界面的工作副本是 <code>LiveConfig</code>（dict 子类，每次写自动交回后端）</td>
+</tr>
+<tr>
+<td>前端不得碰运行时实例</td>
+<td>不读 <code>server_instance.mem</code>/<code>connections</code>、不调 <code>server_instance.stop()/set_timeout()/apply_xml_config()/export_to_xml()</code>；改走 <code>get_runtime_memory</code> / <code>refresh_runtime_memory</code> / <code>is_device_running</code> / <code>update_device_info</code> / <code>apply_xml_config</code> / <code>export_device_to_xml</code></td>
+</tr>
+<tr>
+<td>前端不得自造领域对象</td>
+<td>设备一律由 <code>create_static_device</code> / <code>create_dhcp_device</code> / <code>create_device_from_config</code> 创建（含内存初始化）</td>
+</tr>
+<tr>
+<td>界面状态不放在后端对象上</td>
+<td>对话框/Treeview 句柄放前端自己的 <code>self._memory_dialogs/_memory_trees/_register_dialogs/_register_trees</code>，以前挂在 <code>device.memory_dialog</code> 等属性上</td>
+</tr>
+<tr>
+<td>版本号单一来源</td>
+<td><code>version.py</code>；GUI 标题、后端 <code>system.info</code>、exe 属性、打包命名都读它，测试断言三者一致</td>
+</tr>
+<tr>
+<td>跨层共享的只有基础设施</td>
+<td><code>sim_logger</code>（日志）、<code>version</code>（版本）；其余一律走接口</td>
+</tr>
+</tbody>
+</table>
+<h3 id="62"><a class="toclink" href="#62">6.2 强制手段</a></h3>
+<ol>
+<li><strong><code>test_layering()</code>（自动化断言，AST 解析真实 import/赋值，注释里的字眼不会误报）</strong><br />
+   - 后端/适配层不 import GUI/tkinter；<br />
+   - 后端不 import 适配层（依赖方向单向）；<br />
+   - 前端只从 <code>core.api</code> 用后端，且共享基础设施仅限 <code>sim_logger</code>/<code>version</code>；<br />
+   - 前端不建从站实例、不写登记表、不自造设备对象；<br />
+   - 登记表只读（写入抛 <code>TypeError</code>）；<br />
+   - <strong>前端用到的 51 个 <code>BackendAPI</code> 接口全部真实存在</strong>（重命名/拼错会被拦住）；<br />
+   - <strong>前端不出现 <code>self.backend.&lt;子服务&gt;.*</code></strong>（<code>devices</code>/<code>memory</code>/<code>events</code>/<code>network</code>/<code>xml</code> 全部归零）；<br />
+   - <strong>前端不直接写后端域对象</strong>（赋值/下标赋值/变异方法调用全部归零）；<br />
+   - 干净解释器里导入后端：<code>tkinter</code>、<code>sim_gui</code> 都不在 <code>sys.modules</code>。</li>
+<li><strong>写侧接口的行为测试</strong>：<code>get_memory_config</code> 返回深拷贝、<code>update_memory_config</code>/<code>add_memory_registers</code>/<code>delete_memory_registers</code>/<code>set_register_configs</code>/<code>update_device_info</code> 真的能改后端状态，重复地址被拒绝，数量与内存长度始终一致。</li>
+<li><strong><code>test_layout()</code>（目录分组与路径锚点）</strong>：四个分组目录齐备、关键文件在位、spec 的项目根解析对 <code>SPECPATH</code>/cwd 都成立、各脚本锚点正确、<strong>GUI 的资源解析在子进程里真实调用</strong>（帮助菜单找得到 <code>docs/用户手册.html</code>、文件对话框找得到 <code>xml文件信息</code>）。分组把"相对路径基准"从"我和源码同级"改成了"项目根在上一级"，这类回归表现出来是打包/运行期很晚才炸的故障，所以固化成断言。</li>
+<li><strong>机制而非约定</strong>：只读视图让"绕过后端改登记表"在运行期直接失败；构造收敛到 <code>create_*</code> 让前端没有机会自己拼设备对象；<code>LiveConfig</code> 让"前端拿着后端 dict 改"这条路直接不存在。</li>
+</ol>
+<h3 id="63"><a class="toclink" href="#63">6.3 现状指标</a></h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前端直连后端模块的 import</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>前端自造 <code>DeviceInfo</code> / 建从站实例 / 写登记表</td>
+<td><strong>0 / 0 / 0</strong></td>
+</tr>
+<tr>
+<td>前端 <code>self.backend.&lt;子服务&gt;.*</code> 调用</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>前端直接写后端域对象（赋值/变异）</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>前端直接碰运行时实例（<code>server_instance.*</code>）</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>src/sim_gui.py</code></td>
+<td>4253 行（改造前 6198）</td>
+</tr>
+<tr>
+<td><code>src/core/ + src/adapters/</code></td>
+<td>2901 行</td>
+</tr>
+<tr>
+<td>离线测试</td>
+<td><strong>297 项全通过</strong>，其中 10 项守分层边界 + 9 项守目录/路径锚点 + 6 项守 GUI 冷启动 + 13 项写侧接口行为 + 1 项静态名字解析 + 10 项守代码审查轮 P0 修复 + 3 项守内存配置容错 + 6 项守审查第二轮（IP 归属/rpc 脱敏/粘包窗口/刷盘锁） + 5 项守审查第三轮（HTTP 脱敏/登记表落盘/清理并行） + 3 项守审查第四轮（启动对账/not_found 字符串码/日志自愈） + 3 项守审查第五轮（DHCP 网卡提示） + 4 项守审查第六轮（崩溃仪表/无 GUI 通道） + 3 项守审查第七轮（DAD 等待/登记表重试）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="64"><a class="toclink" href="#64">6.4 前端的写操作全部收敛到这些接口</a></h3>
+<p>前端能对后端做的<strong>写操作</strong>只有下面这些（其余接口都是只读查询）：</p>
+<table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>调哪个接口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>改某类内存的数量/默认值/变化模式</td>
+<td><code>update_memory_config(device_id, mem_type, config)</code></td>
+</tr>
+<tr>
+<td>新增寄存器（自动扩内存 + 补地址映射）</td>
+<td><code>add_memory_registers(device_id, mem_type, start_addr, num)</code></td>
+</tr>
+<tr>
+<td>删除寄存器（自动压缩内存 + 清单独配置 + 清 XML 条目）</td>
+<td><code>delete_memory_registers(device_id, mem_type, addresses)</code></td>
+</tr>
+<tr>
+<td>设置若干寄存器的单独配置</td>
+<td><code>set_register_configs(device_id, mem_type, {地址: 配置})</code></td>
+</tr>
+<tr>
+<td>移除/清空单独配置</td>
+<td><code>remove_register_configs</code> / <code>clear_register_configs</code></td>
+</tr>
+<tr>
+<td>改设备名 / 响应延迟</td>
+<td><code>update_device_info(device_id, name=, response_delay=)</code></td>
+</tr>
+<tr>
+<td>增删设备模型 XML 条目</td>
+<td><code>add_xml_registers</code> / <code>remove_xml_registers</code></td>
+</tr>
+<tr>
+<td>直接改寄存器值</td>
+<td><code>write_memory(device_id, mem_type, start, values)</code></td>
+</tr>
+<tr>
+<td>建/启/停/删设备</td>
+<td><code>create_static_device</code> / <code>create_dhcp_device</code> / <code>create_device_from_config</code> / <code>start_device</code> / <code>stop_device</code> / <code>delete_device</code></td>
+</tr>
+<tr>
+<td>存取设备清单</td>
+<td><code>save_devices</code> / <code>load_devices</code> / <code>restore_devices</code></td>
+</tr>
+</tbody>
+</table>
+<p>对应地，<strong>读</strong>一律返回副本：<code>get_memory_config</code> / <code>get_register_configs</code> / <code>get_address_maps</code> /<br />
+<code>get_xml_config</code> / <code>get_memory_bytes</code> / <code>get_runtime_memory</code>。</p>
+<p>内存配置对话框用的是 <code>LiveConfig</code>——一个 <code>dict</code> 子类，界面里的<br />
+<code>config['count'] = ...</code>、<code>config['value'] = ...</code> 写法一行不改，但每次写都会自动经<br />
+<code>update_memory_config(apply=False)</code> 交回后端，两边各持一份，不存在"前端改的是后端内部字典"这回事。<br />
+运行时生效时机仍是调用方显式触发的那些接口（<code>apply_register_config</code> / <code>apply_memory_size</code> /<br />
+<code>sync_memory_to_runtime</code>），和改造前一致。</p>
+<h3 id="65-dhcp-1024"><a class="toclink" href="#65-dhcp-1024">6.5 DHCP 虚拟设备的共享嗅探层（支撑 1024 台）</a></h3>
+<p>一台 PC 要模拟上千台 Modbus TCP 从站，网络层不能"每台设备一套嗅探器"。</p>
+<p><strong>原来的做法（不可扩展）</strong>：每台设备各起 1 个 <code>sniff(filter="arp")</code> + 1 个<br />
+<code>sniff(filter="tcp and dst port 502")</code>。因为虚拟 IP 没绑到网卡，BPF 里不能用 <code>dst host</code>，<br />
+每台的回调都必须先收下整包、再判断目的 IP 是不是自己 —— N 台设备时<strong>一个 Modbus 请求<br />
+要被 N 个 Python 回调各解析一次</strong>，Npcap 句柄也是 2N 个。1024 台 = 2048 个句柄。</p>
+<p><strong>现在的做法</strong>：<code>src/virtual_net.py</code> 里 <code>VirtualNetDispatcher</code> 按接口共享嗅探器：</p>
+<pre><code>                 ┌──────────────────── 1 个 ARP 嗅探器 ────────────────────┐
+虚拟设备表        │  packet[ARP].pdst ──► _arp_table[ip] ──► device.respond_arp()
+（注册/注销）     └──────────────────────────────────────────────────────────┘
+                 ┌──────────── 每个 (接口,端口) 1 个 TCP 嗅探器 ────────────┐
+                 │  packet[IP].dst  ──► _tcp_table[port][ip] ──► device.handle_tcp_packet()
+                 └──────────────────────────────────────────────────────────┘
+</code></pre>
+<ul>
+<li>分发是<strong>一次字典查询</strong>（O(1)），与设备数无关；</li>
+<li>设备只 <code>register(ip, mac, port, self)</code> / <code>unregister</code>，嗅探线程归 dispatcher 管；</li>
+<li><strong>最后一个设备注销时嗅探器自动关闭</strong>，句柄/线程一并释放；<code>BackendAPI.stop_runtime()</code><br />
+  用 <code>stop_all_dispatchers()</code> 兜底；</li>
+<li>回调前检查 <code>device.is_running</code> 与 <code>device._sniff_stop</code>，IP 变化/停止的设备不再应答。</li>
+</ul>
+<p>真机实测（隔离网，DHCP 服务器）：<strong>1024 台只需 2 个嗅探器</strong>，两次跑通 1024/1024 取址、<br />
+读 1024/1024 全对、延迟中位 16~40ms、停止 6.7~8.1s<br />
+（改造前 30 台就要 88ms，且 1024 台需要 2048 个 Npcap 句柄）。详见 <code>源码优化说明.md</code> §9.13。</p>
+<p><strong>还没做的</strong>：设备线程仍是 3N（request/renew/monitor 各一个）；单个 TCP 嗅探线程串行<br />
+处理所有设备流量，这已是新的天花板。</p>
+<h3 id="66"><a class="toclink" href="#66">6.6 目录分组与路径基准</a></h3>
+<p>源码按"谁是谁"分成四个目录，根目录只留资源与索引（详见 <code>README.md</code>）：</p>
+<pre><code>source/                    ← 源码树根 ROOT
+├── README.md  requirements.txt  图标.jpg  xml文件信息/
+├── src/                     ← 应用源码（PyInstaller 入口 src/sim_gui.py）
+├── scripts/                 ← 打包与文档工具（build_release / spec / tools/ …）
+├── docs/                    ← 手册与说明（.md 源 + 脚本生成的 .html）
+└── tests/                   ← 离线测试
+</code></pre>
+<p><strong>路径基准规则</strong>：分组后"我和源码同级"这个旧假设不再成立，所有脚本统一用</p>
+<pre><code class="language-python">HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)          # scripts/ 或 tests/ 的上一级
+</code></pre>
+<p><code>scripts/CM941Sim.spec</code> 用 <code>_project_root()</code> 同时兼容 PyInstaller 注入的 <code>SPECPATH</code><br />
+与不同 cwd。GUI 侧被分组影响的是两处资源查找，已改成多候选（<code>_MEIPASS</code> → <code>src/</code> →<br />
+<code>ROOT/</code> → <code>ROOT/docs/</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>GUI 资源</th>
+<th>打包后</th>
+<th>开发时（分组后）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帮助菜单 <code>用户手册.html</code></td>
+<td><code>_MEIPASS/用户手册.html</code>（datas 目标仍是 <code>.</code>，平铺在包根）</td>
+<td><code>ROOT/docs/用户手册.html</code></td>
+</tr>
+<tr>
+<td>文件对话框 <code>xml文件信息</code></td>
+<td><code>_MEIPASS/xml文件信息</code></td>
+<td><code>ROOT/xml文件信息</code></td>
+</tr>
+</tbody>
+</table>
+<p>注意 spec 的 datas <strong>目标</strong>保持 <code>.</code>/<code>xml文件信息</code>，所以打包产物的运行时布局与分组前完全一致，<br />
+exe 的行为不受目录整理影响。</p>
+<hr />
+<h2 id="7"><a class="toclink" href="#7">7. 验证</a></h2>
+<pre><code class="language-bat">python tests\test_optimizations.py   :: 297 项，含后端分层、HTTP 端到端、边界断言、写侧接口行为、目录/路径锚点、GUI 冷启动冒烟
+</code></pre>
+<p>其中与本轮分层直接相关的检查：<br />
+- 干净解释器里 <code>import core.api / core.rpc / adapters.http_api</code> <strong>不会拉进 tkinter</strong>（后端可独立运行）；<br />
+- 接口契约方法表（含本轮新增的 <code>memory.get_config</code> / <code>memory.update_config</code> /<br />
+<code>memory.add_registers</code> / <code>memory.delete_registers</code> / <code>memory.set_register_configs</code> /<br />
+<code>devices.update</code> / <code>devices.clear</code>）；未知方法 / 缺参数被正确拒绝；<br />
+- 通过接口创建 → 启动（<strong>真实 loopback socket 客户端能读到数据</strong>）→ 读写内存 → 设置变化模式/单寄存器配置 → 停止 → 删除；<br />
+- 事件广播（<code>device_added</code> / <code>device_state_changed</code> / <code>device_removed</code>）被前端捕获；<br />
+- <strong>HTTP 端到端</strong>：<code>/health</code>、<code>/contract</code>、<code>/rpc</code> 创建设备、读内存、错误方法返回结构化错误；<br />
+- 新后端实例能从 <code>devices.json</code> 恢复设备（内存值、单寄存器配置一致）；<br />
+- <strong>写侧接口行为</strong>：配置副本隔离、数量↔内存长度一致、增删寄存器的地址映射、重复地址被拒、改名/延迟、未启动设备取实时内存报错；<br />
+- <strong>静态名字解析</strong>：17 个源文件做作用域敏感的 <code>symtable</code> 检查，找出"用了但没定义"的名字 —— 就是这条能拦住<br />
+<code>CDHCPModbusServer.import_from_xml(...)</code> 那类"没有 import、走到就 NameError"的 bug（语法检查与普通测试都发现不了）。</p>
+<hr />
+<h2 id="8"><a class="toclink" href="#8">8. 还没做的（下一步候选）</a></h2>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>真正分进程运行</td>
+<td>传输层与契约已经就绪，若要"后端服务 + 前端客户端"，只需把 <code>adapters/http_api.py</code> 作为独立进程启动、前端改调 HTTP；还需设计启动方式、鉴权、权限（管理员/Npcap 归属）</td>
+</tr>
+<tr>
+<td>XML 导出组装下沉</td>
+<td>导入路径已改走 <code>backend.xml_to_dict</code> + <code>create_device_from_config</code>；导出（<code>export_all_config</code> / <code>_export_base_config</code> / <code>_export_realtime_memory</code>）仍在 GUI 里拼 XML 节点，可继续下沉到 <code>core/xml_service.py</code>（<code>xml_add_memory</code>/<code>xml_dict_to_dom</code> 已就位）</td>
+</tr>
+<tr>
+<td>前端读路径纯视图化</td>
+<td>写侧已归零；界面显示寄存器值时仍会<strong>只读</strong>遍历 <code>device.device_memory</code>（<code>get_memory_bytes</code> 已提供同能力的接口），可再收一轮让前端完全不见后端容器</td>
+</tr>
+<tr>
+<td>遗留死代码</td>
+<td>GUI 里 4 个改造前就存在的无人调用私有方法（<code>_load_network_interfaces</code> / <code>_on_value_mode_change</code> / <code>_set_all_values</code> / <code>_update_log_text</code>），另起一轮清理更清楚</td>
+</tr>
+<tr>
+<td>Web 前端</td>
+<td>契约已具备（<code>GET /contract</code> 可做能力探测），可直接对接</td>
+</tr>
+</tbody>
+</table>
+        </div>
+    </div>
+</body>
+</html>

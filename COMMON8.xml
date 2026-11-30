@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+            <NIICADEVICE>
+            	<NIICAFileHeader>
+            		<version>1.0</version>
+            		<revision>1.0</revision>
+            		<Creator>NIICA</Creator>
+            	</NIICAFileHeader>
+<NIICADEVICETypeDescription>
+		<NIICAAttribute>
+                			<AttrID>1</AttrID>
+                			<TAG>PROCESS_DATA</TAG>
+                			<AttrDescription>线圈状态</AttrDescription>
+                			<DATATYPE>BOOL</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RW</ACCESS>
+                			<MODBUS_ADDR>00001</MODBUS_ADDR>
+                			<REG_LEN>5</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+		<NIICAAttribute>
+                			<AttrID>2</AttrID>
+                			<TAG>PROCESS_DATA2</TAG>
+                			<AttrDescription>离散输入</AttrDescription>
+                			<DATATYPE>BOOL</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RO</ACCESS>
+                			<MODBUS_ADDR>10001</MODBUS_ADDR>
+                			<REG_LEN>10</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+		<NIICAAttribute>
+                			<AttrID>3</AttrID>
+                			<TAG>register1</TAG>
+                			<AttrDescription>保持寄存器</AttrDescription>
+                			<DATATYPE>UINT16</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RW</ACCESS>
+                			<MODBUS_ADDR>40001</MODBUS_ADDR>
+                			<REG_LEN>1</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+		<NIICAAttribute>
+                			<AttrID>4</AttrID>
+                			<TAG>register2</TAG>
+                			<AttrDescription>保持寄存器</AttrDescription>
+                			<DATATYPE>UINT16</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RW</ACCESS>
+                			<MODBUS_ADDR>40002</MODBUS_ADDR>
+                			<REG_LEN>1</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+		<NIICAAttribute>
+                			<AttrID>5</AttrID>
+                			<TAG>register2</TAG>
+                			<AttrDescription>保持寄存器</AttrDescription>
+                			<DATATYPE>UINT16</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RW</ACCESS>
+                			<MODBUS_ADDR>40003</MODBUS_ADDR>
+                			<REG_LEN>1</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+		<NIICAAttribute>
+                			<AttrID>6</AttrID>
+                			<TAG>input_register1</TAG>
+                			<AttrDescription>输入寄存器</AttrDescription>
+                			<DATATYPE>UINT16</DATATYPE>
+                			<UNIT>NA</UNIT>
+                			<ACCESS>RO</ACCESS>
+                			<MODBUS_ADDR>30001</MODBUS_ADDR>
+                			<REG_LEN>1</REG_LEN>
+                			<SetInfoName>PROCESS</SetInfoName>
+                			<DATA></DATA>
+                			
+                		</NIICAAttribute>
+
+	</NIICADEVICETypeDescription>
+</NIICADEVICE>
