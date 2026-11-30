@@ -148,6 +148,14 @@ pub struct Lease {
     pub router: Option<Ipv4Addr>,
 }
 
+impl Default for Lease {
+    /// 测试夹具用（`..Default::default()` 补 netmask/router）。Ipv4Addr 无 Default，
+    /// 故手写：地址取 UNSPECIFIED、租期 0 —— 与「未提供」等价，零行为变更。
+    fn default() -> Self {
+        Self { ip: Ipv4Addr::UNSPECIFIED, server_id: Ipv4Addr::UNSPECIFIED, lease_secs: 0, obtained_unix: 0, netmask: None, router: None }
+    }
+}
+
 impl Lease {
     /// INIT-REBOOT 可行性：租约未到期（Python 参照：expiry 前 12.5% 缓冲内仍尝试）。
     pub fn reboot_possible(&self, now_unix: u64) -> bool {
@@ -281,6 +289,14 @@ pub struct RxPacket {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RxType { Offer, Ack, Nak }
+
+impl Default for RxPacket {
+    /// 仅用于测试夹具的 `..Default::default()` 补缺省（S441/t25 新增 netmask/router 后，
+    /// 17 处夹具未同步）。零行为变更：默认值等价于「该 option 未提供」。
+    fn default() -> Self {
+        Self { xid: 0, msg_type: RxType::Offer, yiaddr: None, server_id: None, lease_secs: None, netmask: None, router: None }
+    }
+}
 
 /// 从 wire 帧提取状态机输入（仅当 DHCP 类型匹配才给 Some）。
 pub fn rx_from_frame(raw: &[u8]) -> Option<RxPacket> {
@@ -928,10 +944,10 @@ mod tests {
     fn mac() -> [u8; 6] { [0x02, 0x03, 0x04, 0x05, 0x06, 0x07] }
 
     fn offer(xid: u32) -> RxPacket {
-        RxPacket { xid, msg_type: RxType::Offer, yiaddr: Some("10.0.0.50".parse().unwrap()), server_id: Some("10.0.0.1".parse().unwrap()), lease_secs: Some(3600) }
+        RxPacket { xid, msg_type: RxType::Offer, yiaddr: Some("10.0.0.50".parse().unwrap()), server_id: Some("10.0.0.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()}
     }
     fn ack(xid: u32, ip: Option<Ipv4Addr>) -> RxPacket {
-        RxPacket { xid, msg_type: RxType::Ack, yiaddr: ip, server_id: Some("10.0.0.1".parse().unwrap()), lease_secs: Some(3600) }
+        RxPacket { xid, msg_type: RxType::Ack, yiaddr: ip, server_id: Some("10.0.0.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()}
     }
 
     #[test]
@@ -944,7 +960,7 @@ mod tests {
         assert_eq!(c.state, ClientState::Bound);
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap());
         // 第二台网关（另一池）对同一 REQUEST 广播的 ACK：xid 相同，Bound 态必须受理
-        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         assert_eq!(c.on_packet(NOW + 2, UNIX, &ack2).unwrap(), Step::None);
         assert_eq!(c.state, ClientState::Bound);
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap(), "primary 不被覆写（B1）");
@@ -959,10 +975,10 @@ mod tests {
         c.start(NOW);
         c.on_packet(NOW, UNIX, &offer(c.xid)).unwrap();
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
-        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         c.on_packet(NOW + 2, UNIX, &ack2).unwrap();
         // 第二台网关 NAK：只吊销它的租约，primary 保持
-        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None };
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None , ..Default::default()};
         assert_eq!(c.on_packet(NOW + 3, UNIX, &nak).unwrap(), Step::None);
         assert_eq!(c.state, ClientState::Bound);
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap());
@@ -974,7 +990,7 @@ mod tests {
         c.cfg.dual_enabled = true; // 本组用例专测二轮双租约路径
         c.start(NOW);
         let Step::Send(_) = c.on_packet(NOW, UNIX, &offer(c.xid)).unwrap() else { panic!() };
-        let off_b = RxPacket { xid: 0xdead, msg_type: RxType::Offer, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let off_b = RxPacket { xid: 0xdead, msg_type: RxType::Offer, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         c.on_packet(NOW, UNIX, &off_b);
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
         assert_eq!(c.state, ClientState::Bound);
@@ -982,7 +998,7 @@ mod tests {
             c.on_tick(NOW + 3100, UNIX + 3) else { panic!("expect sec request") };
         assert_eq!(server_id, "10.10.12.1".parse::<Ipv4Addr>().unwrap());
         assert_eq!(requested_ip, "10.10.12.50".parse::<Ipv4Addr>().unwrap());
-        let ack_b = RxPacket { xid: c.sec_xid(), msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let ack_b = RxPacket { xid: c.sec_xid(), msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         c.on_packet(NOW + 3200, UNIX + 3, &ack_b).unwrap();
         assert_eq!(c.extra_leases.len(), 1);
         assert_eq!(c.extra_leases[0].ip, "10.10.12.50".parse::<Ipv4Addr>().unwrap());
@@ -995,10 +1011,10 @@ mod tests {
         c.start(NOW);
         c.on_packet(NOW, UNIX, &offer(c.xid)).unwrap();
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
-        let off_b = RxPacket { xid: 0xdead, msg_type: RxType::Offer, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let off_b = RxPacket { xid: 0xdead, msg_type: RxType::Offer, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         c.on_packet(NOW, UNIX, &off_b);
         let Step::Send(Tx::SecRequestSelecting { .. }) = c.on_tick(NOW + 3100, UNIX + 3) else { panic!() };
-        let nak = RxPacket { xid: c.sec_xid(), msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None };
+        let nak = RxPacket { xid: c.sec_xid(), msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None , ..Default::default()};
         c.on_packet(NOW + 3200, UNIX + 3, &nak).unwrap();
         assert_eq!(c.state, ClientState::Bound, "primary 不受二轮 NAK 影响");
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap());
@@ -1049,7 +1065,7 @@ mod tests {
         let mut c = DhcpClient::with_hostname(
             mac(),
             DhcpConfig::default(),
-            Some(Lease { ip: "10.10.10.122".parse().unwrap(), server_id: "10.10.10.2".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX }),
+            Some(Lease { ip: "10.10.10.122".parse().unwrap(), server_id: "10.10.10.2".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX , ..Default::default()}),
             UNIX,
             40,
             "Device0122".into(),
@@ -1096,7 +1112,7 @@ mod tests {
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
         assert_eq!(c.state, ClientState::Bound);
         // 镜像 ACK（另一网关同/异 IP）在 dual_enabled=false 时必须被拒
-        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) };
+        let ack2 = RxPacket { xid: c.xid, msg_type: RxType::Ack, yiaddr: Some("10.10.12.50".parse().unwrap()), server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: Some(3600) , ..Default::default()};
         assert_eq!(c.on_packet(NOW + 2, UNIX, &ack2).unwrap(), Step::None);
         assert!(c.extra_leases.is_empty(), "dual_enabled=false 镜像 ACK 不得入 extra_leases");
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap(), "primary 完好");
@@ -1110,7 +1126,7 @@ mod tests {
         c.on_packet(NOW, UNIX, &offer(c.xid)).unwrap();
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
         assert_eq!(c.state, ClientState::Bound);
-        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None };
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.12.1".parse().unwrap()), lease_secs: None , ..Default::default()};
         assert_eq!(c.on_packet(NOW + 2, UNIX, &nak).unwrap(), Step::None);
         assert_eq!(c.state, ClientState::Bound, "非 primary NAK 忽略，仍 Bound");
         assert_eq!(c.lease().unwrap().ip, "10.0.0.50".parse::<Ipv4Addr>().unwrap(), "primary 完好");
@@ -1172,7 +1188,7 @@ mod tests {
         c.on_packet(NOW + 1, UNIX, &ack(c.xid, None)).unwrap();
         assert_eq!(c.state, ClientState::Bound);
         // NAK → 立即弃址回 DORA
-        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: None, lease_secs: None };
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: None, lease_secs: None , ..Default::default()};
         let Step::Send(Tx::Discover) = c.on_packet(NOW + 2, UNIX, &nak).unwrap() else { panic!("NAK 应立即回 DORA") };
         assert_eq!(c.state, ClientState::Selecting);
         assert!(c.lease().is_none());
@@ -1180,7 +1196,7 @@ mod tests {
 
     #[test]
     fn init_reboot_hit_skips_discover() {
-        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX };
+        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX , ..Default::default()};
         let mut c = DhcpClient::new(mac(), DhcpConfig::default(), Some(cached.clone()), UNIX + 100, 4);
         assert_eq!(c.state, ClientState::InitReboot);
         let Step::Send(Tx::RequestReboot { ciaddr }) = c.start(NOW) else { panic!() };
@@ -1192,7 +1208,7 @@ mod tests {
 
     #[test]
     fn init_reboot_timeout_falls_back_to_dora() {
-        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX };
+        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX , ..Default::default()};
         let mut c = DhcpClient::new(mac(), DhcpConfig::default(), Some(cached), UNIX + 100, 5);
         c.start(NOW);
         let Step::Send(Tx::Discover) = c.on_timeout(NOW + 10_000, UNIX) else { panic!("REBOOT 超时应静默退回 DORA") };
@@ -1202,7 +1218,7 @@ mod tests {
 
     #[test]
     fn expired_cache_starts_dora() {
-        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX };
+        let cached = Lease { ip: "10.0.0.50".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX , ..Default::default()};
         let c = DhcpClient::new(mac(), DhcpConfig::default(), Some(cached), UNIX + 7200, 6);
         assert_eq!(c.state, ClientState::Init, "过期缓存不应走 INIT-REBOOT");
     }
@@ -1251,7 +1267,7 @@ mod tests {
     #[test]
     fn lease_cache_roundtrip_json() {
         let mut cache = LeaseCache::new();
-        let l = Lease { ip: "10.0.0.7".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 600, obtained_unix: 42 };
+        let l = Lease { ip: "10.0.0.7".parse().unwrap(), server_id: "10.0.0.1".parse().unwrap(), lease_secs: 600, obtained_unix: 42 , ..Default::default()};
         cache.put(&mac(), l);
         assert!(cache.get(&mac()).unwrap().reboot_possible(43));
         assert!(!cache.get(&mac()).unwrap().reboot_possible(10_000_043));

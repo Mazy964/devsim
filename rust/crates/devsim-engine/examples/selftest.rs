@@ -178,6 +178,8 @@ fn e2e_pipe() {
         iface: Interface,
         sockets: SocketSet<'static>,
         tcp: smoltcp::iface::SocketHandle,
+        /// H2：本设备地址集（PortDevice.ips 的 ICMP 判据来源）
+        ipv4: Ipv4Addr,
     }
 
     impl GatewaySide {
@@ -194,7 +196,7 @@ fn e2e_pipe() {
                 SocketBuffer::new(vec![0; 4096]),
                 SocketBuffer::new(vec![0; 4096]),
             ));
-            Self { iface, sockets, tcp }
+            Self { iface, sockets, tcp, ipv4 }
         }
         fn connect(&mut self, target: Ipv4Addr, port: u16) {
             let cx = self.iface.context();
@@ -204,7 +206,8 @@ fn e2e_pipe() {
         }
         fn step(&mut self, port: &mut PipePort) -> Option<Vec<u8>> {
             {
-                let mut dev = PortDevice { port, mtu: 1500 };
+                let ips = [self.ipv4];
+                let mut dev = PortDevice { port, mtu: 1500, ips: &ips };
                 self.iface.poll(SmolInstant::now(), &mut dev, &mut self.sockets);
             }
             let sock = self.sockets.get_mut::<TcpSocket>(self.tcp);
@@ -214,7 +217,8 @@ fn e2e_pipe() {
         }
         fn send(&mut self, port: &mut PipePort, data: &[u8]) {
             self.sockets.get_mut::<TcpSocket>(self.tcp).send_slice(data).expect("send");
-            let mut dev = PortDevice { port, mtu: 1500 };
+            let ips = [self.ipv4];
+            let mut dev = PortDevice { port, mtu: 1500, ips: &ips };
             self.iface.poll(SmolInstant::now(), &mut dev, &mut self.sockets);
         }
     }

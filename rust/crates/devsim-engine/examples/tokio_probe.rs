@@ -6,7 +6,10 @@ fn main() {
     let cfg = RuntimeConfig { device_count: 2, ..Default::default() };
     let registry = Arc::new(EngineRegistry::new());
     let mut assembly = EngineAssembly::new(cfg.clone(), registry, 0, 1_800_000_000, 42);
-    let server = FakeDhcpServer { server_ip: cfg.server_ip, server_mac: [2,0,0,0,0,0xfe], lease_secs: 3600, ack_reboot: true };
+    // 设备表 → MAC→IP 映射（FakeDhcpServer 按配置分配语义）
+    let addr_map: std::collections::HashMap<[u8; 6], std::net::Ipv4Addr> =
+        cfg.device_list().into_iter().map(|(_id, mac, ip, _name)| (mac, ip)).collect();
+    let server = FakeDhcpServer { server_ip: cfg.server_ip, server_mac: [2,0,0,0,0,0xfe], lease_secs: 3600, ack_reboot: true, addr_map };
     let mut ms = 0u64;
     while ms < 3000 {
         let mut outbound = Vec::new();
