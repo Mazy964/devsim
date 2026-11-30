@@ -78,6 +78,18 @@ pub struct RuntimeConfig {
     /// 空表 = 完全走派生 MAC，默认行为不变。改 MAC 后该设备按新 MAC 走全新 DHCP
     /// DORA/建连（租约缓存按 MAC 键控，旧 MAC 的缓存租约自然不复用）。
     pub mac_overrides: std::collections::HashMap<u32, [u8; 6]>,
+    /// G2（t26）：外部设备表（serve --devices-file）。None = 按 device_count 合成（默认行为不变）。
+    pub device_table: Option<Vec<DeviceSpec>>,
+}
+
+/// G2（t26）：逐台设备规格（--devices-file / devices.json 导入）。
+/// name 仅用于 DHCP hostname（组态按名绑定）；ipv4 缺省时按 subnet_base 派生。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceSpec {
+    pub device_id: u32,
+    pub mac: [u8; 6],
+    pub ipv4: Option<Ipv4Addr>,
+    pub name: Option<String>,
 }
 
 impl Default for RuntimeConfig {
@@ -92,6 +104,7 @@ impl Default for RuntimeConfig {
             server_ip: Ipv4Addr::new(192, 168, 101, 1),
             lease_secs: 3600,
             mac_overrides: std::collections::HashMap::new(),
+            device_table: None,
         }
     }
 }
@@ -111,6 +124,28 @@ impl RuntimeConfig {
             return *m;
         }
         [0x02, 0x00, 0x9A, 0x41, (idx >> 8) as u8, (idx & 0xff) as u8]
+    }
+
+    /// G1/G2（t26）：统一设备表 —— (device_id, mac, ipv4, hostname)。
+    /// device_table 有值时按文件顺序取；否则按 device_count 合成（与原行为逐字一致）。
+    pub fn device_list(&self) -> Vec<(u32, [u8; 6], Ipv4Addr, String)> {
+        match &self.device_table {
+            Some(tbl) => tbl
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    (
+                        s.device_id,
+                        s.mac,
+                        s.ipv4.unwrap_or_else(|| self.ip_of(i)),
+                        s.name.clone().unwrap_or_else(|| format!("Device{:04}", i)),
+                    )
+                })
+                .collect(),
+            None => (0..self.device_count)
+                .map(|i| (i as u32 + 1, self.mac_of(i), self.ip_of(i), format!("Device{:04}", i)))
+                .collect(),
+        }
     }
 }
 
@@ -175,13 +210,15 @@ impl EngineAssembly {
                 proto::dhcp::LeaseCache::default()
             }
         };
-        let mut slots = Vec::with_capacity(cfg.device_count);
+        // G2（t26）：设备表统一由 cfg.device_list() 提供（合成 或 --devices-file 导入）。
+        let dev_list = cfg.device_list();
+        let mut slots = Vec::with_capacity(dev_list.len());
         let mut arp = ArpResponder::new();
-        for i in 0..cfg.device_count {
+        for (i, (dev_id, dev_mac, dev_ip, dev_name)) in dev_list.into_iter().enumerate() {
             let dc = DeviceConfig {
-                device_id: i as u32 + 1,
-                mac: cfg.mac_of(i),
-                ipv4: cfg.ip_of(i),
+                device_id: dev_id,
+                mac: dev_mac,
+                ipv4: dev_ip,
                 unit_id: cfg.unit_id_base + i as u8,
                 memory_size: cfg.memory_size,
             };
@@ -189,7 +226,7 @@ impl EngineAssembly {
             let cached = lease_cache.get(&dc.mac).filter(|l| l.reboot_possible(now_unix)).cloned();
             // t21：命名基数对齐组态（Device0000 起，权威参照 _append_plan_s66.py:60——
             // 必须与组态同名否则网关槽位不绑定）；device_id 从 1 起，hostname 用 0 起 idx。
-            let hostname = format!("Device{:04}", i);
+            let hostname = dev_name;
             let client = DhcpClient::with_hostname(dc.mac, cfg.dhcp.clone(), cached, now_unix, now_nanos + i as u128, hostname);
             let stack = DeviceStack::new(dc.mac, dc.ipv4, Some(cfg.server_ip));
             arp.add_device(dc.mac, dc.ipv4);

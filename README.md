@@ -71,13 +71,36 @@ So: **ready = every device is `running`**.
 
 | Method | Endpoint | Body / params | Purpose |
 |---|---|---|---|
-| GET | `/status` | — | `{running, device_count, devices:[{device_id,status}]}` |
+| GET | `/status` | — | `{running, device_count, devices:[{device_id,status,ip}], bound_count, ready, elapsed_s}` |
 | POST | `/rpc` | `{"method":"devices.start","params":{"device_id":5}}` | start one device |
 | POST | `/rpc` | `{"method":"devices.stop","params":{"device_id":5}}` | stop one device |
 | POST | `/rpc` | `{"method":"devices.start_all"}` / `{"method":"devices.stop_all"}` | bulk start/stop (**stop_all only stops devices**) |
 | POST | `/rpc` | `{"method":"system.shutdown"}` | graceful process exit (RELEASE + flush pcap) |
 | POST | `/rpc` | `{"method":"memory.read","params":{"device_id":5,"start":0,"count":4}}` | read holding registers |
 | POST | `/rpc` | `{"method":"memory.write","params":{"device_id":5,"start":0,"values":[1,2]}}` | write holding registers |
+
+> **Status fields (t26 / G1 — additive, backward compatible)**
+>
+> - `bound_count` = devices that already hold an address (registry status `running`, set by the assembly on bind);
+> - `ready` = `device_count > 0` and every device is `running` (this is what bench automation should poll);
+> - `elapsed_s` = seconds since `serve` started;
+> - `devices[].ip` = the configured address of that device (explicit from the device file, or derived from the subnet).
+>   Existing fields (`running` / `device_count` / `devices[].device_id / .status`) are unchanged.
+>
+> **Device table from file (t26 / G2): `--devices-file <path>`**
+>
+> Replaces the synthetic `--devices N` table with an explicit list (mutually exclusive with `--devices`):
+>
+> ```json
+> [
+>   {"device_id": 1, "name": "Device0000", "mac": "02:00:9a:41:00:00", "ip": "192.168.101.102"},
+>   {"device_id": 2, "name": "Device0001", "mac": "02:00:9a:41:00:01"}
+> ]
+> ```
+>
+> `device_id` / `name` / `ip` are optional (`device_id` defaults to array index+1, `name` to `Device{idx:04}`,
+> `ip` to the subnet-derived address); `mac` is required. A sample lives at `rust/docs/devices.sample.json`.
+> Bad JSON / bad MAC / duplicate ids exit with code 2 and a readable message (never a silent fallback).
 
 > **Shutdown semantics (S502b — do not conflate the two verbs)**
 >
@@ -92,6 +115,7 @@ So: **ready = every device is `running`**.
 >   scripts written against that assumption either kill the engine (old builds) or silently leave it
 >   running (current builds). Stop the engine with `system.shutdown`; restart devices individually with
 >   `devices.stop` / `devices.start` when you only need a device-level re-registration.
+
 ## CLI
 
 ~~~text

@@ -156,7 +156,19 @@ fn native_engine_loop(
     }
 }
 
-fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: usize, no_api: bool, rate: Option<f64>, dual: Option<bool>, dual_delay: Option<u64>, mac_overrides: std::collections::HashMap<u32, [u8; 6]>) {
+fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: usize, no_api: bool, rate: Option<f64>, dual: Option<bool>, dual_delay: Option<u64>, mac_overrides: std::collections::HashMap<u32, [u8; 6]>, devices_file: Option<String>) {
+    // G2（t26）：--devices-file 导入设备表（与 --devices 互斥，由 main 侧校验）。
+    let device_table = match &devices_file {
+        Some(p) => Some(devsim_engine::persist::load_devices_file(p).unwrap_or_else(|e| {
+            eprintln!("[devices-file] {e}");
+            std::process::exit(2);
+        })),
+        None => None,
+    };
+    let devices = match &device_table {
+        Some(tbl) => tbl.len(),
+        None => devices,
+    };
     let mut cfg = RuntimeConfig {
         device_count: devices,
         rate_per_sec: rate.unwrap_or(20.0), // F3：1024 档用 --rate 150+，否则准入窗口 51s 就绪必超判据
@@ -167,6 +179,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     // 旧 MAC 的缓存租约不复用（LeaseCache 按 MAC 键控），旧 IP 由网关侧
     // S436/S440 回收机制自然处理。
     cfg.mac_overrides = mac_overrides;
+    cfg.device_table = device_table;
     for (id, m) in &cfg.mac_overrides {
         println!("[mac-override] device_id={id} mac={:02x?}（TC-035042 换 MAC 建连钩子）", m);
         for i in 0..cfg.device_count {
@@ -241,8 +254,8 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     } else {
         let assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());
         let mut addr_map = std::collections::HashMap::new();
-        for i in 0..cfg.device_count {
-            addr_map.insert(cfg.mac_of(i), cfg.ip_of(i));
+        for (_id, mac, ip, _name) in cfg.device_list() {
+            addr_map.insert(mac, ip);
         }
         let server = FakeDhcpServer {
             server_ip: cfg.server_ip,
@@ -260,7 +273,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
                 let stats = sim.tick(now_ms().saturating_sub(t0), now_unix());
                 if stats.bound == dev_count && !reported {
                     reported = true;
-                    println!("[sim] 50/50 台 DHCP Bound（拓扑就绪）");
+                    println!("[sim] {}/{} 台 DHCP Bound（拓扑就绪）", stats.bound, dev_count);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
@@ -302,6 +315,7 @@ fn main() {
             let mut native = None;
             let mut nic_mac = None;
             let mut devices_arg: Option<usize> = None;
+            let mut devices_file: Option<String> = None;
             let mut no_api = false;
             let mut rate: Option<f64> = None;
             let mut dual: Option<bool> = None;
@@ -317,6 +331,8 @@ fn main() {
                     "--nic" => { native = Some(args.get(i + 1).cloned().unwrap_or_default()); i += 2; }
                     "--mac" => { nic_mac = args.get(i + 1).cloned(); i += 2; }
                     "--devices" => { devices_arg = args.get(i + 1).and_then(|p| p.parse().ok()); i += 2; }
+                    // G2（t26）：--devices-file <path> 从 devices.json 导入设备表（与 --devices 互斥）
+                    "--devices-file" => { devices_file = args.get(i + 1).cloned(); i += 2; }
                     "--no-api" => { no_api = true; i += 1; }
                     "--rate" => { rate = args.get(i + 1).and_then(|p| p.parse().ok()); i += 2; }
                     "--no-dual-lease" => { dual = Some(false); i += 1; }
@@ -338,7 +354,11 @@ fn main() {
                 eprintln!("--native 需要 --mac <设备MAC>（BPF exclude_self 用）");
                 std::process::exit(2);
             }
-            serve(port, native, nic_mac, devices_arg.unwrap_or(50), no_api, rate, dual, dual_delay, mac_overrides);
+            if devices_arg.is_some() && devices_file.is_some() {
+                eprintln!("--devices 与 --devices-file 互斥：二选一（台数以文件为准）");
+                std::process::exit(2);
+            }
+            serve(port, native, nic_mac, devices_arg.unwrap_or(50), no_api, rate, dual, dual_delay, mac_overrides, devices_file);
         }
         _ => {
             println!("devsim");

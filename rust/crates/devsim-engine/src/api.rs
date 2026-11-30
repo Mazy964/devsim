@@ -21,11 +21,18 @@ pub struct AppState {
     /// shutdown_flush：发 RELEASE → 冲刷 pcap 队列 → 退出 tick 循环）。sim 模式为 None。
     /// S502b 语义拆分：devices.stop_all = 只停设备；system.shutdown = 停进程（唯一入口）。
     pub shutdown_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// G1（t26）：serve 启动时刻（/status.elapsed_s 的基准）。
+    pub started_at: std::time::Instant,
 }
 
 impl AppState {
     pub fn new(registry: Arc<EngineRegistry>) -> Self {
-        Self { registry, memories: std::sync::Mutex::new(HashMap::new()), shutdown_hook: std::sync::Mutex::new(None) }
+        Self {
+            registry,
+            memories: std::sync::Mutex::new(HashMap::new()),
+            shutdown_hook: std::sync::Mutex::new(None),
+            started_at: std::time::Instant::now(),
+        }
     }
 
     /// A1：native serve 注入停机钩子（幂等：后注入覆盖前者）。
@@ -118,17 +125,12 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
             Ok(json!({ "shutdown": had, "note": if had { "engine shutting down" } else { "no shutdown hook (sim mode)" } }))
         }
         "status" | "system.status" => {
-            let snap: Vec<_> = st
-                .registry
-                .snapshot()
-                .into_iter()
-                .map(|(id, s)| json!({ "device_id": id, "status": s }))
-                .collect();
-            Ok(json!({
-                "running": st.registry.running(),
-                "device_count": st.registry.device_count(),
-                "devices": snap,
-            }))
+            // G1（t26）：/status 增强（**向后兼容**：running/device_count/devices 原样保留，只增字段）。
+            //   bound_count = 已拿到地址（registry 状态 Running，由 core_asm 在 bound 置位时回调）
+            //   ready       = 设备表非空 && 台数一致 && 全部 running
+            //   elapsed_s   = 自 serve 启动的秒数
+            //   devices[].ip = 该设备的配置地址（DeviceConfig.ipv4）
+            Ok(status_json(&st))
         }
         "memory.read" => {
             let id = get_u32("device_id").ok_or("params.device_id required")?;
@@ -160,17 +162,41 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
 }
 
 async fn status(State(st): State<Arc<AppState>>) -> Json<Value> {
+    // G1（t26）：GET /status 与 RPC status 共用同一份快照构造，避免两处口径漂移。
+    Json(status_json(&st))
+}
+
+/// G1（t26）：/status 快照（RPC status 与 GET /status 共用）。
+/// 向后兼容：running / device_count / devices 原样保留；只增 bound_count / ready / elapsed_s / devices[].ip。
+fn status_json(st: &AppState) -> Value {
+    let cfgs: HashMap<u32, std::net::Ipv4Addr> =
+        st.registry.configs().into_iter().map(|c| (c.device_id, c.ipv4)).collect();
     let snap: Vec<_> = st
         .registry
         .snapshot()
         .into_iter()
-        .map(|(id, s)| json!({ "device_id": id, "status": s }))
+        .map(|(id, s)| {
+            json!({
+                "device_id": id,
+                "status": s,
+                "ip": cfgs.get(&id).map(|ip| ip.to_string()),
+            })
+        })
         .collect();
-    Json(json!({
+    let device_count = st.registry.device_count();
+    let bound_count = snap
+        .iter()
+        .filter(|d| d.get("status").and_then(|s| s.as_str()) == Some("running"))
+        .count();
+    let all_running = !snap.is_empty() && snap.len() == device_count && bound_count == device_count;
+    json!({
         "running": st.registry.running(),
-        "device_count": st.registry.device_count(),
+        "device_count": device_count,
         "devices": snap,
-    }))
+        "bound_count": bound_count,
+        "ready": device_count > 0 && all_running,
+        "elapsed_s": st.started_at.elapsed().as_secs(),
+    })
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -229,10 +255,21 @@ mod tests {
         let r = dispatch(&app, json!({ "method": "devices.stop_all" })).await;
         assert_eq!(r["result"]["stopped"], 1);
         assert!(r["result"].get("shutdown").is_none(), "stop_all 不得回报 shutdown：{r}");
+        assert_eq!(r["result"]["note"], "devices only; use system.shutdown to stop engine", "stop_all 必须回告语义：{r}");
         let r = dispatch(&app, json!({ "method": "system.shutdown" })).await;
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["result"]["shutdown"], false, "sim 模式应如实回报无钩子：{r}");
+        // G1（t26）：/status 新字段 + 向后兼容
+        let r = dispatch(&app, json!({ "method": "status" })).await;
+        assert!(r["result"]["running"].is_boolean(), "旧字段 running 必须在：{r}");
+        assert!(r["result"]["device_count"].is_number(), "旧字段 device_count 必须在：{r}");
+        assert!(r["result"]["devices"].is_array(), "旧字段 devices 必须在：{r}");
+        assert!(r["result"]["bound_count"].is_number(), "G1 新字段 bound_count 缺失：{r}");
+        assert!(r["result"]["ready"].is_boolean(), "G1 新字段 ready 缺失：{r}");
+        assert!(r["result"]["elapsed_s"].is_number(), "G1 新字段 elapsed_s 缺失：{r}");
+        let dev0 = &r["result"]["devices"][0];
+        assert!(dev0.get("ip").is_some(), "G1 每台必须有 ip 字段：{r}");
         let r = dispatch(&app, json!({ "method": "devices.start", "params": { "device_id": 99 } })).await;
         assert_eq!(r["ok"], false);
     }
-}        assert_eq!(r["result"]["note"], "devices only; use system.shutdown to stop engine", "stop_all 必须回告语义：{r}");
+}
