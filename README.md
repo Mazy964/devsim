@@ -35,6 +35,11 @@ devsim is the **field of devices** behind it.
 Requirements: Windows 10/11 + Rust toolchain; for native (real-NIC) mode you also need **Npcap** (WinPcap-compatible
 mode) and the Npcap SDK for linking. Pure `sim` mode needs no packet driver at all.
 
+> **Runtime DLLs (native mode):** `devsim.exe` loads `wpcap.dll` + `Packet.dll` **from its own directory**;
+> if they are missing the process exits with `0xC0000135` (STATUS_DLL_NOT_FOUND). They are build/runtime
+> artifacts and are **not** committed — run `powershell -File rust\scripts\fetch_npcap_dlls.ps1` once
+> (it copies them out of `C:\Windows\System32\Npcap`).
+
 ~~~bash
 # build the engine (native = real NIC via pcap; omit --features native for the loopback sim mode)
 cargo build -p devsim-engine --features native --release
@@ -89,8 +94,22 @@ devsim serve --native --nic <name> --mac <MAC> [options]
   --no-api              run without the HTTP API (3 threads total)
 ~~~
 
-## Repository layout
+## Development
 
+~~~bash
+cargo build -p devsim-engine --features native --release      # engine
+cargo test                                                   # workspace unit tests
+cargo run -p devsim-engine --example selftest                # sim-mode end-to-end check
+~~~
+
+- The workspace has one entry binary: `crates/devsim-engine` (bin name `devsim`). The other crates are the
+  shared protocol crate (`proto`), a pcap device spike, a DORA walk-through CLI, and two crash reproducers kept
+  as evidence for the concurrency constraints above.
+- `docs/` holds design notes and the spike investigations that led to the current architecture.
+- Internal test-bench operations notes (rig-specific ports, acceptance sheets) and the original AI developer
+  guide are intentionally **not** part of this public tree; keep them local if you work on the rig.
+
+## Repository layout
 ~~~text
 rust/
   Cargo.toml               workspace

@@ -34,3 +34,16 @@ pcap_smoke/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Npcap runtime DLLs (loaded from the exe directory; never commit binaries)
+wpcap.dll
+Packet.dll
+*.dll
+
+# Internal-only notes kept out of the public tree (files stay on disk)
+/CLAUDE.md
+/CM941Sim_Rust重写总体方案_*.md
+rust/docs/BENCH_1D_*.md
+rust/docs/CM941Sim_Rust*.md
+rust/docs/judgment_reports/
+rust/docs/判据报告/
