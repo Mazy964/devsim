@@ -6,7 +6,7 @@
 - `cargo check --workspace` EXIT=0。
 - `cargo test -p proto --lib`：**21/21 通过**（含 modbus.rs 新增 8 项：FC3/6/16 编解、
   越界 exception 02、tid 回显、unit 不匹配静默、unit 0 读答/写不答、不支持功能码、截断帧静默）。
-- `cargo run -p cm941-engine --example selftest` EXIT=0，五项全过：
+- `cargo run -p devsim-engine --example selftest` EXIT=0，五项全过：
   1. engine::registry 生命周期（start/stop/start_all/stop_all/snapshot/remove）
   2. proto::modbus 核（FC3/FC6/单元过滤）
   3. **E2E ARP 代答**（内存管道，网关侧 smoltcp 客户端发 ARP request → 设备以虚拟 MAC 回 reply）
@@ -19,13 +19,13 @@
 - `proto/src/modbus.rs`：MBAP 解析（长度校验/协议号/截断静默）、FC3/6/16、exception 01/02/03、
   **Unit ID 过滤纳入协议核**（不匹配静默丢弃；unit 0 读答写不回——Python 版缺失能力）、
   RegisterBank trait（sim 实现它）。
-- `cm941-engine/src/sim/memory.rs`：每设备 `Arc<RwLock<DeviceMemory>>`，越界显式错误。
-- `cm941-engine/src/stack/`：port.rs（Port trait：生产 PcapPort 同线程 nonblock rx+sendpacket tx
+- `devsim-engine/src/sim/memory.rs`：每设备 `Arc<RwLock<DeviceMemory>>`，越界显式错误。
+- `devsim-engine/src/stack/`：port.rs（Port trait：生产 PcapPort 同线程 nonblock rx+sendpacket tx
   （t5 硬约束 C1）；测试 PipePort 内存管道）、device_stack.rs（单设备 Interface+SocketSet+502 服务）。
-- `cm941-engine/src/engine/registry.rs`：DeviceConfig/DeviceStatus/EngineRegistry（HTTP API 状态源）。
-- `cm941-engine/src/api.rs`：axum POST /rpc 契约对齐 core/rpc.py dispatch（devices.start/stop/
+- `devsim-engine/src/engine/registry.rs`：DeviceConfig/DeviceStatus/EngineRegistry（HTTP API 状态源）。
+- `devsim-engine/src/api.rs`：axum POST /rpc 契约对齐 core/rpc.py dispatch（devices.start/stop/
   start_all/stop_all/status/memory.read/memory.write，RpcError 风格 {ok,error:{code,message}}）+ GET /status。
-- `cm941-engine/src/main.rs`：`serve [--port N]`（预置 50 台配置）。
+- `devsim-engine/src/main.rs`：`serve [--port N]`（预置 50 台配置）。
 
 ### 未完成（需真机环境，非本机可判）
 - **单网卡 50 台 DHCP→ARP→TCP→Modbus 全流程实网跑通** + 对真实网关 Wireshark 字节级对比：
@@ -35,7 +35,7 @@
 
 ## 本机 AV 现象新数据（重要，供 captain/proto-dev 参考）
 已知"cargo test 全局 AV"现象本轮新增三个数据点：
-1. **cm941-engine 的 lib test harness 现在 100% AV**（连纯 serde 的 registry 单测都 AV，
+1. **devsim-engine 的 lib test harness 现在 100% AV**（连纯 serde 的 registry 单测都 AV，
    t7 时 28/28 还能过）——现象在恶化/随机化，与测试内容无关。
 2. **普通 bin/example 不 AV**：selftest（registry+modbus+smoltcp+管道 E2E）稳定 EXIT=0；
    tokio+axum 纯探针（无 engine lib）稳定 EXIT=0。

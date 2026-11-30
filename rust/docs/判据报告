@@ -1,0 +1,52 @@
+# t16 252 档复跑判据报告（v23/v24，2026-11-25 22:13~22:31）
+
+执行: proto-dev | 二进制: target/release/devsim.exe 22:08:16（release+native，
+smoltcp release 指纹核验 SMOLTCP_IFACE_MAX_ADDR_COUNT val=8 唯一 build 单元）。
+命令: `serve --native --nic "Intel(R) Ethernet Controller I226-V" --mac 58:47:CA:7D:43:67 --devices 252 --no-api --rate 150`
+（pcap 友好名，非 NetAdapter 名——首跑以「以太网」匹配失败 panic 退出，改描述名成功）。
+
+## 1. 总结论：**252 档判据 4 项 FAIL，1024 档按 gate 未开**
+
+两轮取证：v23（抓包晚于 Bound 90s，只覆盖稳态）与 v24（**抓包先于 engine**，覆盖 DORA 全程 170s，
+4.46MB）。判据以 v24 为准。
+
+## 2. 判据符合性逐条表
+
+| # | 判据 | 结果 | 实测数字 |
+|---|------|------|---------|
+| 1 | dual=1（双网关 ACK/双 OFFER） | **PASS** | OFFER=504（双网关各 252）；ACK=252（每台 1 个，leases server_id=.2/.3 各约半数，4h 租约） |
+| 2 | who-has 应答率 100%（本轮租约 IP） | **PASS** | ARP req=7601 / reply=1007 ≈ 4 reply/台 × 252 —— 本轮 252 个 IP 的 who-has 全部有应答；其余 6594 个 who-has 打向非本轮 IP（网关表陈旧条目），设备正确不应答 |
+| 3 | 无『有 IP 无应答』SYN | **FAIL** | gw_SYN=919 但 distinct 目标仅 **20 个 IP**；SYN-ACK=86；232 台零 SYN（网关未对全池发起连接，只轮转 ~20 台并发客户端） |
+| 4 | 工作卡 dhcplist listed=252 / tcp_state=1 全量 / off=0 | **FAIL** | listed=252 ✓；cfg_configured=**0**（判据 cfg 0→252 FAIL）；tcp_state=1=**0**；off=**4** |
+| 5 | dup 归零 | **FAIL** | mid=848 → 终态 **668**（未归零） |
+| 6 | 无 AV / 单实例 | **PASS** | precheck + C:\CrashDumps 无新 dump；全程单实例；engine 两次强制收停（Stop-Process，guard 记 0xFFFFFFFF 非崩溃） |
+| 7 | 响应率 tid+fc ≥99.9% | **FAIL（不可比）** | 网关只对 ~20 台发 Modbus 请求（每台 179 req），232 台零请求；全池口径 0% |
+| 8 | Bound N/N ≤60s | **PASS** | **252/252，1623ms**（--rate 150） |
+| 监 | NAK / dhcpd drop（R7 备案） | **PASS** | v24 全窗 NAK=**0**；engine drop_normal=0 / evict_crit=0 / rx_err=0（全程 245s 统计行） |
+
+## 3. 现象链（证据指向）
+
+1. DHCP/ARP 层全通：252 台 DORA 1.6s 完成、双 OFFER、租约 10.10.10.x（server_id .2/.3）、
+   本轮 IP 的 who-has 全应答（每台 ~4 次）。
+2. **dup=668 与设备 cname 疑似相关**：dhcplist 里设备 name 全为空字符（\u0002），网关置 name_duplicate；
+   cfg_configured 因此无法置位 → 网关不认为设备已配置。**engine 侧疑点：DISCOVER/REQUEST 是否携带
+   HostName(option 12)/opt60「Device00NN」**——Python 台带名字，Rust 版 build_packet 未加（proto/dhcp.rs）。
+3. 网关 TCP 客户端只轮转 ~20 台（distinct SYN dst=20），其余 232 台零 SYN —— 网关侧并发连接容量
+   或其工作列表不含未配置设备；对已连 ~20 台 Modbus 正常（每台 179 req，502 口）。
+4. tcp_state=1=0 与实际有 20 台活跃 Modbus 连接矛盾 → 工作卡 0x75 表的 tcp_state 字段未随连接更新
+   （fw 侧 S437 修复后仍如此，需 fw-dhcp/fw-net 复核）。
+
+## 4. 产物清单（bench/net/rust1d/）
+
+- capture_rust252_fwfix_v23.pcapng（150s 稳态窗） / capture_rust252_fwfix_v24.pcapng（170s 覆盖 DORA，判据依据）
+- dhcplist_gw140_fwfix_v23.txt / dhcplist_gw140_fwfix_v24_mid.txt / dhcplist_gw140_fwfix_v24_end.txt
+- rust_leases_fwfix清除_开跑前_2143.json / rust_leases_fwfix_v23_round1.json（留痕）
+- _t16_cap32b_v24_out.txt（v24 抓包逐台 ARP/SYN 统计）；_devmap v24：252/252 恒等映射 0 偏离
+- engine 日志：rust/guard_20261125_221351_stdout.log（v23）/ guard_20261125_222456_stdout.log（v24）+ heartbeat.log
+
+## 5. 与 t13 失败模式的差异（fw 修复生效的部分 vs 未达的部分）
+
+- 生效：双 OFFER、ACK 即 leases、本轮 IP who-has 全应答、off 从 252→4、**NAK=0**；
+- 未达：cfg_configured 仍 0（dup 大量）、网关 TCP 只覆盖 20 台、tcp_state 不更新。
+→ 指向**设备命名/配置标志链**（engine HostName 缺失为首要嫌疑）与网关 TCP 客户端调度策略，
+非 DHCP 协议层。建议：engine 补 HostName/opt60 后复跑（代码改动，超出 t16 职权，报 captain 派工）。

@@ -1,4 +1,13 @@
-# t23: 512 档启动器
-$Exe = 'C:\M_Date\ForWork\Consen\Gateway\cm941\embededsoftware\code\CM941Sim\rust\target\release\cm941-engine.exe'
-$ArgsString = 'serve --native --nic "Intel(R) Ethernet Controller I226-V" --mac 58:47:CA:7D:43:67 --devices 512 --rate 150'
-& 'C:\M_Date\ForWork\Consen\Gateway\cm941\embededsoftware\code\CM941Sim\rust\scripts\run_guarded.ps1' -Exe $Exe -ArgsString $ArgsString
+# 512-device launcher — native profile (Npcap required; run scripts/fetch_npcap_dlls.ps1 once).
+# Override with: .\start_512.ps1 -Nic "your NIC" -Mac 58-47-CA-7D-43-67
+param(
+    [string]$Nic = "Intel(R) Ethernet Controller I226-V",
+    [string]$Mac = "58-47-CA-7D-43-67"
+)
+$ErrorActionPreference = 'Stop'
+$rustRoot = Split-Path -Parent $PSScriptRoot              # ...\rust
+$Exe = Join-Path $rustRoot 'target_devsim\release\devsim.exe'
+if (-not (Test-Path $Exe)) { $Exe = Join-Path $rustRoot 'target\release\devsim.exe' }
+if (-not (Test-Path $Exe)) { throw "devsim.exe not found — build first: cargo build -p devsim-engine --features native --release" }
+$ArgsString = 'serve --native --nic "' + $Nic + '" --mac ' + $Mac + ' --devices 512 --rate 150'
+& (Join-Path $PSScriptRoot 'run_guarded.ps1') -Exe $Exe -ArgsString $ArgsString

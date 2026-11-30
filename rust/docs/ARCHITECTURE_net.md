@@ -85,7 +85,7 @@ pub fn shard(mac: [u8;6], device_macs: &[[u8;6]]) -> String;      // + ether dst
 
 ## 4. 验证
 
-- `cargo test -p cm941-engine` → **10 passed / 0 failed**
+- `cargo test -p devsim-engine` → **10 passed / 0 failed**
   （bpf 3 项、capture 分片 2 项、sender 队列语义 5 项，含"满丢 Normal 不丢 Critical"
   与"最老 Critical 先出"）
 - `cargo check --workspace` → EXIT=0
@@ -101,7 +101,7 @@ pub fn shard(mac: [u8;6], device_macs: &[[u8;6]]) -> String;      // + ether dst
 - `proto::dhcp`：设备侧 DHCP 客户端状态机（纯逻辑无 I/O）。`DhcpClient`：DORA / INIT-REBOOT（命中省两包、NAK/超时静默回退 DORA）/ T1 单播 Renew / T2 广播 Rebind / NAK 立即弃址回 DORA；xid 随机化（MAC+时间 xorshift）、广播位置 1、报文 pad_min300 ≥300B。`LeaseCache`（serde_json，对应 cm941sim_leases.json）。`BatchProvisioner`（默认 20 台/s 放行）+ `worker_index`（MAC FNV-1a 64 散列分 worker）。单测 13 项。
 - `net::arp`：`ArpResponder`（MAC→虚拟 IP 表，handle(request)->reply 帧或 None，50 台代答有回归）；reply 走 `Priority::Critical` 投单发送线程。单测 5 项。
 - engine 接线约定：状态机产出 `Tx` → `build_packet()`（含广播位与 300B 补齐）→ `dhcp_broadcast_frame`/`dhcp_unicast_frame` 组以太帧 → SenderHandle 队列；rx 侧 CaptureStream::drain 后 `rx_from_frame` 喂回 `DhcpClient::on_packet`。帧解码修复过的两个坑（dhcproto 缓冲未截断 / UDP buffer 重复）已在 `encode_msg`/`build_ip_udp_frame` 固化。
-- 已知环境风险：本机 `cargo test` 的 bin-target 测试二进制偶发 0xC0000005（连 trivial 断言也崩），clean 重建后消失——engine 已改 lib+bin 分离，测试统一跑 `cargo test -p cm941-engine --lib`；可疑为陈旧 build-dir 残留，建议单独定位。
+- 已知环境风险：本机 `cargo test` 的 bin-target 测试二进制偶发 0xC0000005（连 trivial 断言也崩），clean 重建后消失——engine 已改 lib+bin 分离，测试统一跑 `cargo test -p devsim-engine --lib`；可疑为陈旧 build-dir 残留，建议单独定位。
 
 ## A1 优雅停机接线（t15, 2026-11-25）
 

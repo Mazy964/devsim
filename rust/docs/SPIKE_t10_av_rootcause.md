@@ -36,7 +36,7 @@ fn main() {
 ## 3. 结论
 
 1. **EngineRegistry 无辜**：t8 的"runtime↔registry 交界 AV"是假象——registry 唯一作用是
-   把 cm941-engine（→ pcap → wpcap.dll）拉进链接表。纯 Arc<Mutex> 状态 × multi_thread
+   把 devsim-engine（→ pcap → wpcap.dll）拉进链接表。纯 Arc<Mutex> 状态 × multi_thread
    runtime 完全正常。
 2. **真正的触发条件 = wpcap.dll 已加载 × tokio multi-thread runtime 的 worker 线程**。
    不需要打开任何 pcap 句柄（mt_pcap 只调了一次 `Device::list()`）；rt 先建后调 pcap
@@ -69,7 +69,7 @@ fn main() {
 
 ## 6. 【追加】工程修复已落地（feature 门控），lib 测试在本机恢复全绿
 
-依据 §3 结论，pcap 在 cm941-engine 中改为 **optional feature `native`**（非默认）：
+依据 §3 结论，pcap 在 devsim-engine 中改为 **optional feature `native`**（非默认）：
 
 - `pcap = { workspace = true, optional = true }` + `[features] native = ["dep:pcap"]`
 - `net/{bpf,capture,sender}.rs`、`stack::PcapPort` 全部 `#[cfg(feature = "native")]`；
@@ -77,10 +77,10 @@ fn main() {
 
 效果（本机实测）：
 
-- `cargo check --workspace` EXIT=0；`cargo check -p cm941-engine --features native` EXIT=0
-- `cargo test -p cm941-engine --lib` → **11 passed / 0 failed**（AV 消失：测试二进制不再
+- `cargo check --workspace` EXIT=0；`cargo check -p devsim-engine --features native` EXIT=0
+- `cargo test -p devsim-engine --lib` → **11 passed / 0 failed**（AV 消失：测试二进制不再
   加载 wpcap.dll）；`cargo test -p proto --lib` → 21/21
-- serve/生产构建用 `cargo build -p cm941-engine --features native --release`
+- serve/生产构建用 `cargo build -p devsim-engine --features native --release`
   （或 run 加 --features native）
 
 最终三选一：**①定位到根因（wpcap.dll × 多线程 runtime，本机 Npcap 环境交互）并用

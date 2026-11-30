@@ -1,5 +1,5 @@
 # t13 军规④：监督进程 —— 记录退出码 + stderr/stdout 重定向 + 心跳超时报告。
-# 用法: .\scripts\run_guarded.ps1 -Exe target\release\cm941-engine.exe -ArgsString 'serve --native --nic WLAN ...'
+# 用法: .\scripts\run_guarded.ps1 -Exe target_devsim\release\devsim.exe -ArgsString 'serve --native --nic WLAN ...'
 param(
     [Parameter(Mandatory=$true)][string]$Exe,
     [string]$ArgsString = "",
