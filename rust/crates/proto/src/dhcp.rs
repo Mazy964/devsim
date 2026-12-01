@@ -552,6 +552,23 @@ impl DhcpClient {
         }
     }
 
+    /// t40/G5：外部触发一次立即续约（RPC devices.renew / renew_all）。
+    /// 与 on_tick 的 T1 分支同构（置 Renewing + 换 xid + 重臂超时 + 发 Renew）；
+    /// 未 Bound/无租约时返回 Step::None，调用方据此记 skipped。
+    pub fn force_renew(&mut self, now_ms: u64) -> Step {
+        if !matches!(self.state, ClientState::Bound | ClientState::Renewing | ClientState::Rebinding) {
+            return Step::None;
+        }
+        let Some(l) = self.lease.clone() else { return Step::None };
+        self.state = ClientState::Renewing;
+        self.next_xid();
+        self.arm(now_ms, self.cfg.request_timeout_ms);
+        Step::Send(Tx::Renew { ciaddr: l.ip, server_id: l.server_id })
+    }
+
+    /// t40/G6：运行时改设备名（DHCP hostname / option 61 指纹随之变化）。
+    pub fn set_hostname(&mut self, hostname: String) { self.hostname = hostname; }
+
     /// 收包驱动。primary xid 走主状态机；sec_xid 走二轮子状态机（B1）。
     /// 其余 OFFER（含非本 xid 的）记入 offers_seen 作二轮目标来源（10s 时效在选目标时过滤）。
     pub fn on_packet(&mut self, now_ms: u64, now_unix: u64, rx: &RxPacket) -> Option<Step> {

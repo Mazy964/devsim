@@ -26,6 +26,12 @@ pub struct AppState {
     /// t32/035748：外部注入帧队列（sim 模式由 main 注入 SimLoop；None = 不可注入）。
     /// RPC devices.force_renew 用它把 FORCERENEW 送进引擎的收包路径。
     pub inject: std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>>,
+    /// t40：native 模式标志（force_renew / add / remove / set_name / freeze 等在 native 明确报不支持）
+    pub native: bool,
+    /// t40：设备控制命令队列（sim 由 main 接到 EngineAssembly::set_cmd_queue）
+    pub cmd_q: std::sync::Arc<std::sync::Mutex<Vec<crate::runtime::core_asm::DeviceCmd>>>,
+    /// t40：设备运行态标志（tick 线程回写，/status 读取 frozen/marked）
+    pub dev_flags: crate::runtime::core_asm::DeviceFlagsMap,
 }
 
 impl AppState {
@@ -36,7 +42,19 @@ impl AppState {
             shutdown_hook: std::sync::Mutex::new(None),
             started_at: std::time::Instant::now(),
             inject: std::sync::Mutex::new(None),
+            native: false,
+            cmd_q: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            dev_flags: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    /// t40：标记 native 模式（main 在 serve 时设置）。
+    pub fn set_native(&mut self, native: bool) { self.native = native; }
+
+    /// t40：入队一条设备控制命令（tick 线程下一拍应用）。
+    /// 队列 Arc 通过 pub cmd_q 暴露 —— main 把同一份交给 EngineAssembly::set_cmd_queue。
+    fn push_cmd(&self, cmd: crate::runtime::core_asm::DeviceCmd) {
+        self.cmd_q.lock().unwrap().push(cmd);
     }
 
     /// t32：注入「外部帧队列」（sim 模式的 SimLoop 每 tick 取走并喂进状态机）。
@@ -100,6 +118,20 @@ pub fn rpc_impl_for_test(st: &AppState, params: &Value, method: &str) -> Result<
     rpc_impl(st, params, method)
 }
 
+/// t40/G6：MAC 文本（aa:bb:cc:dd:ee:ff / aabb.ccdd.eeff）→ 6 字节。
+fn parse_mac_str(s: &str) -> Result<[u8; 6], String> {
+    let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 12 {
+        return Err(format!("params.mac 非法（需 12 位十六进制）: {s}"));
+    }
+    let mut out = [0u8; 6];
+    for i in 0..6 {
+        out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+            .map_err(|e| format!("params.mac 非法: {e}"))?;
+    }
+    Ok(out)
+}
+
 fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String> {
     use proto::modbus::RegisterBank;
     let get_u32 = |k: &str| params.get(k).and_then(|v| v.as_u64()).map(|v| v as u32);
@@ -119,9 +151,95 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
             Ok(json!({ "stopped": id }))
         }
         "devices.start_all" => Ok(json!({ "started": st.registry.start_all() })),
+        /* t40/G3：冻结 / 解冻单台设备（冻结 = 收到帧不回，模拟挂死；status.frozen 可观测） */
+        "devices.freeze" | "devices.unfreeze" => {
+            if st.native {
+                return Err(format!("{method} 仅 sim 模式可用（native 暂不支持运行时冻结）"));
+            }
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            if cfg_of(id).is_none() { return Err(format!("device {id} not found")); }
+            if method == "devices.freeze" {
+                st.push_cmd(crate::runtime::core_asm::DeviceCmd::Freeze(id));
+                Ok(json!({ "frozen": true, "device_id": id, "queued": true }))
+            } else {
+                st.push_cmd(crate::runtime::core_asm::DeviceCmd::Unfreeze(id));
+                Ok(json!({ "frozen": false, "device_id": id, "queued": true }))
+            }
+        }
+        /* t40/G4：向该设备注入 0x88B5 标记帧（换 MAC/接管测试用；最小版 = 置计数 + 线上可见） */
+        "devices.mark" => {
+            if st.native {
+                return Err("devices.mark 仅 sim 模式可用（native 暂不支持）".to_string());
+            }
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            if cfg_of(id).is_none() { return Err(format!("device {id} not found")); }
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::Mark(id));
+            Ok(json!({ "marked": id, "ethertype": "0x88B5", "queued": true }))
+        }
+        /* t40/G5：立即续约（单台 / 全部）。未 Bound 的设备由 tick 侧记 skipped */
+        "devices.renew" => {
+            if st.native {
+                return Err("devices.renew 仅 sim 模式可用（native 由网关侧触发续约）".to_string());
+            }
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            if cfg_of(id).is_none() { return Err(format!("device {id} not found")); }
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::Renew(vec![id]));
+            Ok(json!({ "renew": [id], "queued": true }))
+        }
+        "devices.renew_all" => {
+            if st.native {
+                return Err("devices.renew_all 仅 sim 模式可用（native 由网关侧触发续约）".to_string());
+            }
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::Renew(Vec::new()));
+            Ok(json!({ "renew": "all", "queued": true }))
+        }
+        /* t40/G6：运行时设备表编辑（sim 受限版；native 明确不支持） */
+        "devices.add" => {
+            if st.native {
+                return Err("devices.add 仅 sim 模式可用（native 需重起引擎改设备表）".to_string());
+            }
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if name.is_empty() { return Err("params.name required".to_string()); }
+            let mac_s = params.get("mac").and_then(|v| v.as_str()).ok_or("params.mac required")?;
+            let mac = parse_mac_str(mac_s)?;
+            let id = match get_u32("device_id") {
+                Some(v) => v,
+                None => st.registry.configs().iter().map(|c| c.device_id).max().unwrap_or(0) + 1,
+            };
+            let ipv4 = match params.get("ip").and_then(|v| v.as_str()) {
+                Some(s) => s.parse::<std::net::Ipv4Addr>()
+                    .map_err(|e| format!("params.ip 非法: {e}"))?,
+                None => std::net::Ipv4Addr::new(10, 10, 10, 10),
+            };
+            let cfg = DeviceConfig { device_id: id, mac, ipv4, unit_id: 1, memory_size: 100 };
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::Add(Box::new(cfg)));
+            Ok(json!({ "added": id, "name": name, "queued": true }))
+        }
+        "devices.set_name" => {
+            if st.native {
+                return Err("devices.set_name 仅 sim 模式可用（native 需重起引擎改设备表）".to_string());
+            }
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            let name = params.get("name").and_then(|v| v.as_str()).ok_or("params.name required")?.to_string();
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::SetName(id, name));
+            Ok(json!({ "renamed": id, "queued": true }))
+        }
+        "devices.remove" => {
+            if st.native {
+                return Err("devices.remove 仅 sim 模式可用（native 需重起引擎改设备表）".to_string());
+            }
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            st.push_cmd(crate::runtime::core_asm::DeviceCmd::Remove(id));
+            Ok(json!({ "removed": id, "queued": true }))
+        }
         /* t32/035748：向指定设备注入一个 DHCPFORCERENEW（RFC 3203）—— 台架单测用。
            正式场景应由网关发；这里只为在纯引擎环境里验证从站侧行为。 */
         "devices.force_renew" => {
+            /* t40/G5 守卫：native 模式无注入消费者（原实现回报 injected:true 但帧进 Vec 后
+               无人取用 ⇒ 无界增长）。native 一律如实报不支持，仿真请用 devices.renew。 */
+            if st.native {
+                return Err("devices.force_renew 仅 sim 模式可用（native 不支持注入；native 请由网关侧触发，或用 devices.renew 走设备自身续约）".to_string());
+            }
             let id = get_u32("device_id").ok_or("params.device_id required")?;
             let q = st.inject.lock().unwrap().clone()
                 .ok_or("inject queue not available (sim serve only; native 模式请由网关触发)")?;
@@ -205,6 +323,9 @@ async fn status(State(st): State<Arc<AppState>>) -> Json<Value> {
 fn status_json(st: &AppState) -> Value {
     let cfgs: HashMap<u32, std::net::Ipv4Addr> =
         st.registry.configs().into_iter().map(|c| (c.device_id, c.ipv4)).collect();
+    /* t40：运行态标志快照（frozen/marked） */
+    let flags: HashMap<u32, crate::runtime::core_asm::DeviceFlags> =
+        st.dev_flags.lock().unwrap().clone();
     let snap: Vec<_> = st
         .registry
         .snapshot()
@@ -217,6 +338,9 @@ fn status_json(st: &AppState) -> Value {
                 /* t32/035748：FORCERENEW 计数与最后时间（0 表示从未收到） */
                 "forcerenew_rx": st.registry.force_renew_stats(id).0,
                 "last_forcerenew_unix": st.registry.force_renew_stats(id).1,
+                /* t40：冻结 / 标记计数（由 tick 线程回写） */
+                "frozen": flags.get(&id).map(|f| f.frozen).unwrap_or(false),
+                "marked": flags.get(&id).map(|f| f.marked).unwrap_or(0),
             })
         })
         .collect();
@@ -272,6 +396,53 @@ mod tests {
         let resp = app.clone().oneshot(req).await.unwrap();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// t40：设备控制 RPC 全量冒烟 —— 命令入队；native 明确报不支持。
+    #[tokio::test]
+    async fn t40_device_control_rpcs() {
+        // sim：四类命令都要入队
+        let st = state();
+        let app = router(st.clone());
+        for (m, p) in [
+            ("devices.freeze", json!({ "device_id": 1 })),
+            ("devices.unfreeze", json!({ "device_id": 1 })),
+            ("devices.mark", json!({ "device_id": 1 })),
+            ("devices.renew", json!({ "device_id": 1 })),
+            ("devices.renew_all", json!({})),
+            ("devices.set_name", json!({ "device_id": 1, "name": "Device0140" })),
+            ("devices.remove", json!({ "device_id": 1 })),
+        ] {
+            let r = dispatch(&app, json!({ "method": m, "params": p })).await;
+            assert_eq!(r["ok"], true, "{m} 应成功: {r}");
+            assert_eq!(r["result"]["queued"], true, "{m} 应回报 queued: {r}");
+        }
+        // add（自动分配 id + 缺省 ip）
+        let r = dispatch(&app, json!({ "method": "devices.add",
+            "params": { "name": "Device0200", "mac": "02:00:9a:41:00:c8" } })).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"]["added"], 2, "id 应自增到 2: {r}");
+        // 参数缺失 / 非法 MAC 要报错
+        let r = dispatch(&app, json!({ "method": "devices.add", "params": { "name": "x" } })).await;
+        assert_eq!(r["ok"], false, "{r}");
+        let r = dispatch(&app, json!({ "method": "devices.add",
+            "params": { "name": "x", "mac": "zz:zz" } })).await;
+        assert_eq!(r["ok"], false, "{r}");
+        // 队列里应累计到 8 条命令
+        assert_eq!(st.cmd_q.lock().unwrap().len(), 8, "8 条命令应全部入队");
+
+        // native：sim-only RPC 一律如实报不支持（t40/G5 守卫）
+        let mut nat = AppState::new(std::sync::Arc::new(EngineRegistry::new()));
+        nat.set_native(true);
+        let app = router(std::sync::Arc::new(nat));
+        for m in ["devices.freeze", "devices.mark", "devices.renew_all", "devices.remove"] {
+            let r = dispatch(&app, json!({ "method": m, "params": { "device_id": 1 } })).await;
+            assert_eq!(r["ok"], false, "{m} 在 native 必须报不支持: {r}");
+            let msg = r["error"]["message"].as_str().unwrap_or("");
+            assert!(msg.contains("sim"), "{m} 错误信息应说明 sim-only: {r}");
+        }
+        let r = dispatch(&app, json!({ "method": "devices.force_renew", "params": { "device_id": 1 } })).await;
+        assert_eq!(r["ok"], false, "native 的 force_renew 必须报错（原实现回报 injected:true 但无人消费）: {r}");
     }
 
     #[tokio::test]

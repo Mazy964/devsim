@@ -78,6 +78,32 @@ So: **ready = every device is `running`**.
 | POST | `/rpc` | `{"method":"system.shutdown"}` | graceful process exit (RELEASE + flush pcap) |
 | POST | `/rpc` | `{"method":"memory.read","params":{"device_id":5,"start":0,"count":4}}` | read holding registers |
 | POST | `/rpc` | `{"method":"memory.write","params":{"device_id":5,"start":0,"values":[1,2]}}` | write holding registers |
+| POST | `/rpc` | `{"method":"devices.freeze","params":{"device_id":5}}` | **t40/G3** freeze one device (stops answering; sim only) |
+| POST | `/rpc` | `{"method":"devices.unfreeze","params":{"device_id":5}}` | **t40/G3** unfreeze |
+| POST | `/rpc` | `{"method":"devices.mark","params":{"device_id":5}}` | **t40/G4** inject one 0x88B5 marker frame from that device |
+| POST | `/rpc` | `{"method":"devices.renew","params":{"device_id":5}}` | **t40/G5** immediate DHCP renew (RFC 2131 REQUEST) |
+| POST | `/rpc` | `{"method":"devices.renew_all"}` | **t40/G5** renew every bound device |
+| POST | `/rpc` | `{"method":"devices.add","params":{"name":"Device0200","mac":"02:00:9a:41:00:c8","ip":"10.10.10.20"}}` | **t40/G6** add a device at runtime (ip optional) |
+| POST | `/rpc` | `{"method":"devices.set_name","params":{"device_id":5,"name":"Device0140"}}` | **t40/G6** rename (DHCP hostname / option-61) |
+| POST | `/rpc` | `{"method":"devices.remove","params":{"device_id":5}}` | **t40/G6** remove a device |
+
+### Device control RPCs (t40) — sim vs native
+
+All device-control RPCs are **queued**: the call returns `{"queued":true,...}` and the engine tick thread applies the
+command on its next tick (a few ms). `status` then reports `frozen` / `marked` per device, so the effect is
+observable without a second channel.
+
+| RPC | sim | native | notes |
+|---|---|---|---|
+| `devices.freeze` / `devices.unfreeze` | OK | explicit error | frozen device is skipped by admission, inbound routing and all timers — it simply stops answering |
+| `devices.mark` | OK | explicit error | pushes one broadcast frame, ethertype `0x88B5`, payload `CM941-MARK` + device MAC; `status.marked` counts |
+| `devices.renew` / `devices.renew_all` | OK | explicit error | builds a real unicast DHCP REQUEST (`Tx::Renew`); devices without a lease count as skipped |
+| `devices.add` / `devices.remove` / `devices.set_name` | OK | explicit error | runtime table editing; native needs an engine restart with a new `--devices-file` |
+| `devices.force_renew` | OK (inject queue) | explicit error | **t40 guard**: the old native path reported `injected:true` while nothing consumed the queue (unbounded Vec growth) |
+
+Native rationale: the native loop owns the pcap handle and a fixed device table built at startup; mutating it live
+would need a rebuild path that does not exist yet. The RPCs therefore return explicit sim-only errors instead of
+silently doing nothing.
 
 > **Status fields (t26 / G1 — additive, backward compatible)**
 >

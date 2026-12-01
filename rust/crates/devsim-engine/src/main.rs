@@ -196,6 +196,11 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
        sim 循环每 tick 取走并喂进状态机（与真实收包同一条路径）。 */
     let inject_q: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    /* t40/G3~G6：设备控制命令队列 + 运行态标志（RPC 入队 → tick 线程应用到 Assembly） */
+    let cmd_q: std::sync::Arc<std::sync::Mutex<Vec<devsim_engine::runtime::DeviceCmd>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let dev_flags: devsim_engine::runtime::DeviceFlagsMap =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
 
     // S502b：优雅停机信号通道（**只由 HTTP system.shutdown 触发**；devices.stop_all
     // 只停设备、不发该信号）。run_guarded kill 无 ctrlc ⇒ system.shutdown 是 RELEASE
@@ -256,7 +261,10 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
             panic!("--native 需要 --features native 构建");
         }
     } else {
-        let assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());
+        let mut assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());
+        /* t40：把 RPC 控制命令队列 / 运行态标志接到本 Assembly（sim 分支） */
+        assembly.set_cmd_queue(cmd_q.clone());
+        assembly.set_dev_flags(dev_flags.clone());
         let mut addr_map = std::collections::HashMap::new();
         for (_id, mac, ip, _name) in cfg.device_list() {
             addr_map.insert(mac, ip);
@@ -286,7 +294,11 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
 
     // C5：current_thread
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio ct runtime");
-    let state = Arc::new(devsim_engine::api::AppState::new(registry));
+    let mut st = devsim_engine::api::AppState::new(registry);
+    st.cmd_q = cmd_q.clone();          /* t40：与 Assembly 共享同一条队列 */
+    st.dev_flags = dev_flags.clone();  /* t40：status.frozen/marked 来源 */
+    st.set_native(native.is_some());   /* t40：native 明确拒绝 sim-only RPC */
+    let state = Arc::new(st);
     state.set_inject_queue(inject_q.clone());   /* t32：RPC devices.force_renew 用 */
     // S502b：native 模式注入**优雅停机钩子**（只被 system.shutdown 调用；发信号给 tick
     // 线程执行 shutdown_flush）。sim 模式不注入（system.shutdown 如实回报 shutdown:false）。

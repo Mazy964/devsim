@@ -55,6 +55,46 @@ pub struct DeviceSlot {
     /// S435/t9：宽限中的被摘 IP（ip, 到期 unix）——宽限内继续 ARP 代答 + TCP 应答，
     /// 到期才真正摘除；宽限内重新 Bound 同一 IP 即取消摘除。
     pub grace_ips: Vec<(std::net::Ipv4Addr, u64)>,
+    /// t40/G3：冻结（收到帧不回，模拟挂死）；unfreeze 恢复
+    pub frozen: bool,
+    /// t40/G4：已注入 0x88B5 标记帧的次数
+    pub marked: u32,
+}
+
+/// t40/G3~G6：运行中设备控制命令（RPC 入队 → tick 线程应用）。
+#[derive(Debug, Clone)]
+pub enum DeviceCmd {
+    Freeze(u32),
+    Unfreeze(u32),
+    Mark(u32),
+    /// 空 vec = 全部设备
+    Renew(Vec<u32>),
+    Add(Box<DeviceConfig>),
+    Remove(u32),
+    SetName(u32, String),
+}
+
+/// t40：设备运行态标志（tick 线程写、api status 读）。
+#[derive(Debug, Clone, Default)]
+pub struct DeviceFlags {
+    pub frozen: bool,
+    pub marked: u32,
+    pub renew_req: u32,
+}
+
+pub type DeviceFlagsMap = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u32, DeviceFlags>>>;
+
+/// t40：一次 drain 的统计（RPC 轮询 / 单测口径）。
+#[derive(Debug, Clone, Default)]
+pub struct CmdReport {
+    pub frozen: usize,
+    pub unfrozen: usize,
+    pub marked: usize,
+    pub renewed: usize,
+    pub skipped: usize,
+    pub added: usize,
+    pub removed: usize,
+    pub renamed: usize,
 }
 
 /// S441/t25：租约子网掩码 → CIDR 前缀。CM941 dhcpd 的 OFFER/ACK 必带 option1
@@ -176,6 +216,10 @@ pub struct EngineAssembly {
     pub provisioner: BatchProvisioner,
     pub arp: ArpResponder,
     pub queue: Arc<PrioQueue>,
+    /// t40：RPC 控制命令队列（main 注入；None = 未启用）
+    pub cmd_q: Option<std::sync::Arc<std::sync::Mutex<Vec<DeviceCmd>>>>,
+    /// t40：设备运行态标志（api status 可观测 frozen/marked）
+    pub dev_flags: Option<DeviceFlagsMap>,
     pub lease_cache: LeaseCache,
     /// F4：节流落盘的上次写入时刻
     last_persist_instant: std::cell::Cell<Option<std::time::Instant>>,
@@ -239,6 +283,8 @@ impl EngineAssembly {
                 actual_ip: None,
                 ips: Vec::new(),
                 grace_ips: Vec::new(),
+                frozen: false,
+                marked: 0,
             });
         }
         let mut asm = Self {
@@ -250,6 +296,8 @@ impl EngineAssembly {
             slots,
             arp,
             queue: Arc::new(PrioQueue::new(16 * 1024)), // F7：252+ 台突发容量
+            cmd_q: None,
+            dev_flags: None,
             lease_cache,
             last_persist_instant: std::cell::Cell::new(None),
             gw_macs: std::collections::HashMap::new(),
@@ -287,6 +335,123 @@ impl EngineAssembly {
             eprintln!("[S440 lease-bind] mac={:02x?} 缓存租约 {} 上栈(INIT-REBOOT 入址路径, 累计 {})", asm.slots[idx].cfg.mac, l.ip, n);
         }
         asm
+    }
+
+    /// t40：注入控制命令队列（main 在构造后调用）。
+    pub fn set_cmd_queue(&mut self, q: std::sync::Arc<std::sync::Mutex<Vec<DeviceCmd>>>) {
+        self.cmd_q = Some(q);
+    }
+
+    /// t40：注入设备运行态标志表（api status 读取）。
+    pub fn set_dev_flags(&mut self, f: DeviceFlagsMap) { self.dev_flags = Some(f); }
+
+    fn slot_by_id(&self, id: u32) -> Option<usize> {
+        self.slots.iter().position(|s| s.cfg.device_id == id)
+    }
+
+    /// t40/G6：运行时加一台设备（sim 受限版；native 由 api 层拒绝）。
+    fn add_slot(&mut self, dc: DeviceConfig, now_unix: u64) -> bool {
+        if self.slots.iter().any(|s| s.cfg.device_id == dc.device_id || s.cfg.mac == dc.mac) {
+            return false;
+        }
+        self.registry.add_device(dc.clone());
+        let cached = self.lease_cache.get(&dc.mac).filter(|l| l.reboot_possible(now_unix)).cloned();
+        let hostname = format!("Device{:04}", dc.device_id.saturating_sub(1));
+        let client = DhcpClient::with_hostname(dc.mac, self.cfg.dhcp.clone(), cached, now_unix, now_unix as u128, hostname);
+        let stack = DeviceStack::new(dc.mac, dc.ipv4, Some(self.cfg.server_ip));
+        self.arp.add_device(dc.mac, dc.ipv4);
+        self.slots.push(DeviceSlot {
+            cfg: dc,
+            client,
+            stack,
+            memory: DeviceMemory::shared(self.cfg.memory_size),
+            bound: false,
+            actual_ip: None,
+            ips: Vec::new(),
+            grace_ips: Vec::new(),
+            frozen: false,
+            marked: 0,
+        });
+        self.all_ready_printed = false;   /* 台数变了：ALL READY 汇总需重打 */
+        true
+    }
+
+    /// t40：应用全部挂起的控制命令。返回统计（单测/RPC 可观测）。
+    pub fn drain_cmds(&mut self, now_ms: u64, now_unix: u64) -> CmdReport {
+        let mut rep = CmdReport::default();
+        let Some(q) = self.cmd_q.clone() else { return rep };
+        let cmds: Vec<DeviceCmd> = { let mut g = q.lock().unwrap(); g.drain(..).collect() };
+        if cmds.is_empty() { return rep; }
+        for cmd in cmds {
+            match cmd {
+                DeviceCmd::Freeze(id) => {
+                    if let Some(i) = self.slot_by_id(id) { self.slots[i].frozen = true; rep.frozen += 1; }
+                }
+                DeviceCmd::Unfreeze(id) => {
+                    if let Some(i) = self.slot_by_id(id) { self.slots[i].frozen = false; rep.unfrozen += 1; }
+                }
+                DeviceCmd::Mark(id) => {
+                    if let Some(i) = self.slot_by_id(id) {
+                        let mac = self.slots[i].cfg.mac;
+                        let mut f = vec![0xffu8; 6];
+                        f.extend_from_slice(&mac);
+                        f.extend_from_slice(&[0x88, 0xB5]);        /* 标记协议以太类型 */
+                        f.extend_from_slice(b"CM941-MARK");
+                        f.extend_from_slice(&mac);
+                        self.queue.push(Priority::Normal, f);
+                        self.slots[i].marked += 1;
+                        rep.marked += 1;
+                    }
+                }
+                DeviceCmd::Renew(ids) => {
+                    let idxs: Vec<usize> = if ids.is_empty() {
+                        (0..self.slots.len()).collect()
+                    } else {
+                        (0..self.slots.len()).filter(|&i| ids.contains(&self.slots[i].cfg.device_id)).collect()
+                    };
+                    for i in idxs {
+                        if self.slots[i].frozen { rep.skipped += 1; continue; }
+                        if let proto::dhcp::Step::Send(tx) = self.slots[i].client.force_renew(now_ms) {
+                            let f = self.client_frame(&self.slots[i], &tx);
+                            self.queue.push(Priority::Normal, f);
+                            rep.renewed += 1;
+                        } else {
+                            rep.skipped += 1;   /* 未 Bound（无租约） */
+                        }
+                    }
+                }
+                DeviceCmd::Add(cfg) => {
+                    if self.add_slot(*cfg, now_unix) { rep.added += 1; } else { rep.skipped += 1; }
+                }
+                DeviceCmd::Remove(id) => {
+                    if let Some(i) = self.slot_by_id(id) {
+                        let dc = self.slots.remove(i);
+                        self.arp.remove_ip(&dc.cfg.mac, dc.cfg.ipv4);
+                        self.registry.remove_device(id);
+                        rep.removed += 1;
+                    } else {
+                        rep.skipped += 1;
+                    }
+                }
+                DeviceCmd::SetName(id, name) => {
+                    if let Some(i) = self.slot_by_id(id) {
+                        self.slots[i].client.set_hostname(name);
+                        rep.renamed += 1;
+                    } else {
+                        rep.skipped += 1;
+                    }
+                }
+            }
+        }
+        // 运行态标志回写（api status 可观测）
+        if let Some(fl) = &self.dev_flags {
+            let mut g = fl.lock().unwrap();
+            g.clear();
+            for s in &self.slots {
+                g.insert(s.cfg.device_id, DeviceFlags { frozen: s.frozen, marked: s.marked, renew_req: 0 });
+            }
+        }
+        rep
     }
 
     fn client_frame(&self, slot: &DeviceSlot, tx: &Tx) -> Vec<u8> {
@@ -348,13 +513,16 @@ impl EngineAssembly {
     pub fn tick(&mut self, now_ms: u64, now_unix: u64, inbound: &[Vec<u8>]) -> AssemblyStats {
         let mut arp_replies = 0usize;
 
+        // 0) t40：应用外部控制命令（freeze/unfreeze/mark/renew/add/remove/set_name）
+        self.drain_cmds(now_ms, now_unix);
+
         // 1) 批量放行（默认 20 台/s）
         let admit_n = self.provisioner.admit_due(now_ms);
         for _ in 0..admit_n {
             let Some(i) = self
                 .slots
                 .iter()
-                .position(|s| (s.client.state == ClientState::Init || s.client.state == ClientState::InitReboot) && s.client.deadline_ms() == 0)
+                .position(|s| !s.frozen && (s.client.state == ClientState::Init || s.client.state == ClientState::InitReboot) && s.client.deadline_ms() == 0)
             else { break };
             if let proto::dhcp::Step::Send(tx) = self.slots[i].client.start(now_ms) {
                 let f = self.client_frame(&self.slots[i], &tx);
@@ -382,7 +550,7 @@ impl EngineAssembly {
             let mut chaddr = [0u8; 6];
             chaddr.copy_from_slice(&msg.chaddr()[..6]);
             let Some(rx) = proto::dhcp::rx_from_frame(frame) else { continue };
-            let Some(idx) = self.slots.iter().position(|s| s.cfg.mac == chaddr) else { continue };
+            let Some(idx) = self.slots.iter().position(|s| s.cfg.mac == chaddr && !s.frozen) else { continue };
             /* t32/035748：FORCERENEW 计数进注册表（/status 与 dhcp.state 可查） */
             if rx.msg_type == proto::dhcp::RxType::ForceRenew {
                 self.registry.note_force_renew(self.slots[idx].cfg.device_id, now_unix);
@@ -457,6 +625,7 @@ impl EngineAssembly {
         // 3) 定时器（重发/退避/续约）：deadline 到 → on_timeout（A3/A4/A6 重发语义）；
         // 否则 on_tick（T1/T2 调度 + 二轮驱动 + A7 到期回 DORA）。
         for i in 0..self.slots.len() {
+            if self.slots[i].frozen { continue; }   /* t40/G3：冻结设备不推进任何定时器 */
             if self.slots[i].client.deadline_ms() != 0 && now_ms >= self.slots[i].client.deadline_ms() {
                 if let proto::dhcp::Step::Send(tx) = self.slots[i].client.on_timeout(now_ms, now_unix) {
                     let f = self.client_frame(&self.slots[i], &tx);
@@ -730,6 +899,96 @@ mod tests {
     use super::*;
 
     fn mac(n: u8) -> [u8; 6] { [0x02, 0x00, 0x9a, 0x41, 0x00, n] }
+
+    /// t40/G3：freeze/unfreeze 命令生效，且冻结点在 renrew 路径上被跳过。
+    #[test]
+    fn t40_freeze_unfreeze_and_renew_skip() {
+        let cfg = RuntimeConfig { device_count: 2, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let q = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        asm.set_cmd_queue(q.clone());
+        let lease = proto::dhcp::Lease { ip: std::net::Ipv4Addr::new(10, 10, 10, 11), server_id: std::net::Ipv4Addr::new(10, 10, 10, 2), lease_secs: 3600, obtained_unix: 1_800_000_000, netmask: None, router: None };
+        for i in 0..2 {
+            asm.slots[i].ips.push(lease.ip);
+            asm.slots[i].bound = true;
+            asm.slots[i].client.force_lease_for_test(lease.clone());
+            asm.slots[i].client.state = ClientState::Bound;   /* force_renew 前置：已拿到租约 */
+        }
+        // 冻结 1 号 → renew_all 只对 2 号发 Renew，1 号计入 skipped
+        q.lock().unwrap().push(DeviceCmd::Freeze(1));
+        let rep = asm.drain_cmds(1000, 1_800_000_000);
+        assert_eq!(rep.frozen, 1, "freeze 应生效");
+        assert!(asm.slots[0].frozen);
+        q.lock().unwrap().push(DeviceCmd::Renew(Vec::new()));
+        let rep = asm.drain_cmds(1000, 1_800_000_000);
+        assert_eq!(rep.renewed, 1, "只应给未冻结设备发 Renew");
+        assert_eq!(rep.skipped, 1, "冻结设备应跳过");
+        assert!(!asm.queue.is_empty(), "Renew 帧应入出站队列");
+        // 解冻 → 两台都能续约
+        q.lock().unwrap().push(DeviceCmd::Unfreeze(1));
+        assert_eq!(asm.drain_cmds(1000, 1_800_000_000).unfrozen, 1);
+        assert!(!asm.slots[0].frozen);
+    }
+
+    /// t40/G3：冻结设备不被放行（admission 过滤）。
+    #[test]
+    fn t40_frozen_device_not_admitted() {
+        let cfg = RuntimeConfig { device_count: 1, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let q = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        asm.set_cmd_queue(q.clone());
+        asm.slots[0].client.state = ClientState::Init;
+        q.lock().unwrap().push(DeviceCmd::Freeze(1));
+        asm.drain_cmds(0, 1_800_000_000);
+        let _ = asm.tick(1000, 1_800_000_000, &[]);
+        assert_eq!(asm.slots[0].client.state, ClientState::Init, "冻结设备不得被放行启动");
+    }
+
+    /// t40/G4：mark 注入 0x88B5 帧 + 计次。
+    #[test]
+    fn t40_mark_injects_marker_frame() {
+        let cfg = RuntimeConfig { device_count: 1, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let q = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        asm.set_cmd_queue(q.clone());
+        q.lock().unwrap().push(DeviceCmd::Mark(1));
+        let rep = asm.drain_cmds(0, 1_800_000_000);
+        assert_eq!(rep.marked, 1);
+        assert_eq!(asm.slots[0].marked, 1);
+        let (_, f) = asm.queue.pop().expect("marker 帧应入队");
+        assert_eq!(&f[0..6], &[0xff; 6], "marker 应广播");
+        assert_eq!(u16::from_be_bytes([f[12], f[13]]), 0x88B5, "ethertype 必须是 0x88B5");
+    }
+
+    /// t40/G6：运行时 add/remove/set_name。
+    #[test]
+    fn t40_add_remove_rename_device() {
+        let cfg = RuntimeConfig { device_count: 1, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let q = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        asm.set_cmd_queue(q.clone());
+        let dc = DeviceConfig {
+            device_id: 7,
+            mac: [0x02, 0x00, 0x9a, 0x41, 0x00, 0x77],
+            ipv4: std::net::Ipv4Addr::new(10, 10, 10, 77),
+            unit_id: 1,
+            memory_size: 100,
+        };
+        q.lock().unwrap().push(DeviceCmd::Add(Box::new(dc)));
+        assert_eq!(asm.drain_cmds(0, 1_800_000_000).added, 1);
+        assert_eq!(asm.slots.len(), 2);
+        q.lock().unwrap().push(DeviceCmd::SetName(7, "Device9999".to_string()));
+        assert_eq!(asm.drain_cmds(0, 1_800_000_000).renamed, 1);
+        let idx = asm.slots.iter().position(|s| s.cfg.device_id == 7).unwrap();
+        assert_eq!(asm.slots[idx].client.hostname, "Device9999");
+        q.lock().unwrap().push(DeviceCmd::Remove(7));
+        assert_eq!(asm.drain_cmds(0, 1_800_000_000).removed, 1);
+        assert_eq!(asm.slots.len(), 1);
+    }
 
     /// t13 v28 修复回归：RELEASE 帧 Ether dst == 网关 MAC（非广播）。
     #[test]
