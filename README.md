@@ -95,13 +95,13 @@ observable without a second channel.
 
 | RPC | sim | native | notes |
 |---|---|---|---|
-| `devices.freeze` / `devices.unfreeze` | OK | explicit error | frozen device is skipped by admission, inbound routing and all timers — it simply stops answering |
+| `devices.freeze` / `devices.unfreeze` | OK | **OK** | frozen device is skipped by admission, inbound routing and all timers — it stops answering but **lease timers keep running** (expiry semantics unchanged). native uses the same tick loop, so it works on the bench too |
 | `devices.mark` | OK | explicit error | pushes one broadcast frame, ethertype `0x88B5`, payload `CM941-MARK` + device MAC; `status.marked` counts |
 | `devices.renew` / `devices.renew_all` | OK | explicit error | builds a real unicast DHCP REQUEST (`Tx::Renew`); devices without a lease count as skipped |
 | `devices.add` / `devices.remove` / `devices.set_name` | OK | explicit error | runtime table editing; native needs an engine restart with a new `--devices-file` |
 | `devices.force_renew` | OK (inject queue) | explicit error | **t40 guard**: the old native path reported `injected:true` while nothing consumed the queue (unbounded Vec growth) |
 
-Native rationale: the native loop owns the pcap handle and a fixed device table built at startup; mutating it live
+Native rationale (mark/renew/add/remove only): the native loop owns the pcap handle and a fixed device table built at startup; mutating it live
 would need a rebuild path that does not exist yet. The RPCs therefore return explicit sim-only errors instead of
 silently doing nothing.
 

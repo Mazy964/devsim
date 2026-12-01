@@ -152,10 +152,11 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
         }
         "devices.start_all" => Ok(json!({ "started": st.registry.start_all() })),
         /* t40/G3：冻结 / 解冻单台设备（冻结 = 收到帧不回，模拟挂死；status.frozen 可观测） */
+        /* t40b：freeze/unfreeze **native 亦可用**（台架主路径需要造"设备挂死"）——
+           native 与 sim 共用 EngineAssembly::tick，冻结点在放行/入帧路由/定时器三处，
+           冻结只影响"不回帧/不主动发"，**租约计时照常推进**（到期语义不变）。
+           其余 sim-only RPC（mark/renew/add/set_name/remove）保持 native 明示错误。 */
         "devices.freeze" | "devices.unfreeze" => {
-            if st.native {
-                return Err(format!("{method} 仅 sim 模式可用（native 暂不支持运行时冻结）"));
-            }
             let id = get_u32("device_id").ok_or("params.device_id required")?;
             if cfg_of(id).is_none() { return Err(format!("device {id} not found")); }
             if method == "devices.freeze" {
@@ -435,7 +436,14 @@ mod tests {
         let mut nat = AppState::new(std::sync::Arc::new(EngineRegistry::new()));
         nat.set_native(true);
         let app = router(std::sync::Arc::new(nat));
-        for m in ["devices.freeze", "devices.mark", "devices.renew_all", "devices.remove"] {
+        /* t40b：freeze/unfreeze 在 native 也可用（台架主路径） */
+        for m in ["devices.freeze", "devices.unfreeze"] {
+            let r = dispatch(&app, json!({ "method": m, "params": { "device_id": 1 } })).await;
+            assert_eq!(r["ok"], false, "{m} 需要设备存在（native 空注册表应报 not found，而不是 sim-only）: {r}");
+            let msg = r["error"]["message"].as_str().unwrap_or("");
+            assert!(!msg.contains("sim"), "{m} 在 native 不得再报 sim-only: {r}");
+        }
+        for m in ["devices.mark", "devices.renew_all", "devices.remove"] {
             let r = dispatch(&app, json!({ "method": m, "params": { "device_id": 1 } })).await;
             assert_eq!(r["ok"], false, "{m} 在 native 必须报不支持: {r}");
             let msg = r["error"]["message"].as_str().unwrap_or("");

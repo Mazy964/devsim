@@ -218,7 +218,10 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
                 mtu: 1500,
             };
             let _ = &nic_name;
-            let assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());
+            /* t40b：native 也接同一条控制命令队列（freeze/unfreeze 在 native 生效） */
+            let mut assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());
+            assembly.set_cmd_queue(cmd_q.clone());
+            assembly.set_dev_flags(dev_flags.clone());
             let queue = assembly.queue.clone();
             spawn_heartbeat_logger(&HEARTBEAT_ALIVE);
             let t0 = now_ms();

@@ -946,6 +946,46 @@ mod tests {
         assert_eq!(asm.slots[0].client.state, ClientState::Init, "冻结设备不得被放行启动");
     }
 
+    /// t40b（native 主路径同一条 tick）：冻结设备**不处理入帧**——FORCERENEW 到达时不回、
+    /// 不清租约；解冻后同一帧立即生效。租约计时不受冻结影响（此处用远未到期的租约验证）。
+    #[test]
+    fn t40b_frozen_device_ignores_inbound_frame() {
+        let cfg = RuntimeConfig { device_count: 2, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let q = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        asm.set_cmd_queue(q.clone());
+        let lease = proto::dhcp::Lease {
+            ip: std::net::Ipv4Addr::new(10, 10, 10, 11),
+            server_id: std::net::Ipv4Addr::new(10, 10, 10, 2),
+            lease_secs: 3600,
+            obtained_unix: 1_800_000_000,
+            netmask: None,
+            router: None,
+        };
+        for i in 0..2 {
+            asm.slots[i].ips.push(lease.ip);
+            asm.slots[i].bound = true;
+            asm.slots[i].client.force_lease_for_test(lease.clone());
+            asm.slots[i].client.state = ClientState::Bound;
+        }
+        let mac0 = asm.slots[0].cfg.mac;
+        let frame = proto::dhcp::build_force_renew(mac0, 0x1234_5678);
+
+        // 冻结 1 号 → 同一帧不得改变其状态机（租约仍在）
+        q.lock().unwrap().push(DeviceCmd::Freeze(1));
+        asm.drain_cmds(0, 1_800_000_000);
+        let _ = asm.tick(1000, 1_800_000_000, std::slice::from_ref(&frame));
+        assert!(asm.slots[0].client.lease().is_some(), "冻结设备不得处理入帧（FORCERENEW 应被忽略）");
+        assert_eq!(asm.slots[0].client.state, ClientState::Bound, "冻结设备状态机不得被推进");
+
+        // 解冻后同一帧必须生效（FORCERENEW → 清租约回 DORA）
+        q.lock().unwrap().push(DeviceCmd::Unfreeze(1));
+        asm.drain_cmds(1000, 1_800_000_000);
+        let _ = asm.tick(2000, 1_800_000_000, std::slice::from_ref(&frame));
+        assert!(asm.slots[0].client.lease().is_none(), "解冻后 FORCERENEW 应清租约");
+    }
+
     /// t40/G4：mark 注入 0x88B5 帧 + 计次。
     #[test]
     fn t40_mark_injects_marker_frame() {
