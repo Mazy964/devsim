@@ -13,6 +13,8 @@
 //! the queue is full normal frames are dropped, never critical ones.
 
 pub mod arp;
+/// t46/A：native 注入帧消费者（lib 层、无特性门，便于单测）
+pub mod inject;
 pub mod prio;
 // t10: pcap link pulls in wpcap.dll, which conflicts with multi-threaded runtimes on
 // this host (100% AV) and kills the lib test harness. Native capture code is now

@@ -32,6 +32,8 @@ pub struct AppState {
     pub cmd_q: std::sync::Arc<std::sync::Mutex<Vec<crate::runtime::core_asm::DeviceCmd>>>,
     /// t40：设备运行态标志（tick 线程回写，/status 读取 frozen/marked）
     pub dev_flags: crate::runtime::core_asm::DeviceFlagsMap,
+    /// t46/A：native 出站注入队列（devices.force_renew 用）。sim 模式不走这里。
+    pub tx_inject: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
 }
 
 impl AppState {
@@ -45,6 +47,7 @@ impl AppState {
             native: false,
             cmd_q: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             dev_flags: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            tx_inject: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 
@@ -179,18 +182,14 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
         }
         /* t40/G5：立即续约（单台 / 全部）。未 Bound 的设备由 tick 侧记 skipped */
         "devices.renew" => {
-            if st.native {
-                return Err("devices.renew 仅 sim 模式可用（native 由网关侧触发续约）".to_string());
-            }
+            /* t46/A：native 也支持（cmd 队列在 native 已接线 → assembly 出站队列 → pcap） */
             let id = get_u32("device_id").ok_or("params.device_id required")?;
             if cfg_of(id).is_none() { return Err(format!("device {id} not found")); }
             st.push_cmd(crate::runtime::core_asm::DeviceCmd::Renew(vec![id]));
             Ok(json!({ "renew": [id], "queued": true }))
         }
         "devices.renew_all" => {
-            if st.native {
-                return Err("devices.renew_all 仅 sim 模式可用（native 由网关侧触发续约）".to_string());
-            }
+            /* t46/A：native 同 devices.renew */
             st.push_cmd(crate::runtime::core_asm::DeviceCmd::Renew(Vec::new()));
             Ok(json!({ "renew": "all", "queued": true }))
         }
@@ -236,14 +235,17 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
         /* t32/035748：向指定设备注入一个 DHCPFORCERENEW（RFC 3203）—— 台架单测用。
            正式场景应由网关发；这里只为在纯引擎环境里验证从站侧行为。 */
         "devices.force_renew" => {
-            /* t40/G5 守卫：native 模式无注入消费者（原实现回报 injected:true 但帧进 Vec 后
-               无人取用 ⇒ 无界增长）。native 一律如实报不支持，仿真请用 devices.renew。 */
-            if st.native {
-                return Err("devices.force_renew 仅 sim 模式可用（native 不支持注入；native 请由网关侧触发，或用 devices.renew 走设备自身续约）".to_string());
-            }
+            /* t46/A：native 也有消费者了 —— NativeLoop::tick 每拍 drain tx_inject 并按 Critical
+               压入出站队列（pcap 直接发线上），网关收到 FORCERENEW 后重做 DHCP。
+               sim 仍走原地注入队列（喂进 SimLoop 的 inbound）。 */
             let id = get_u32("device_id").ok_or("params.device_id required")?;
-            let q = st.inject.lock().unwrap().clone()
-                .ok_or("inject queue not available (sim serve only; native 模式请由网关触发)")?;
+            /* t46/A：native → 出站注入队列（pcap 直接发线上）；sim → 原地注入队列（喂 inbound） */
+            let q = if st.native {
+                st.tx_inject.clone()
+            } else {
+                st.inject.lock().unwrap().clone()
+                    .ok_or("inject queue not available (sim serve only)")?
+            };
             let cfgs = st.registry.configs();
             let cfg = cfgs.into_iter().find(|c| c.device_id == id)
                 .ok_or_else(|| format!("device {id} not found"))?;
@@ -251,7 +253,8 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
                 .map(|d| d.subsec_nanos()).unwrap_or(1)) | 1;
             let frame = crate::proto::dhcp::build_force_renew(cfg.mac, xid);
             q.lock().unwrap().push(frame);
-            Ok(json!({ "injected": true, "device_id": id, "xid": xid,
+            Ok(json!({ "injected": true, "transport": if st.native { "tx" } else { "sim-inbound" },
+                       "device_id": id, "xid": xid,
                        "mac": cfg.mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
                        "ip": cfg.ipv4.to_string() }))
         }
@@ -434,23 +437,40 @@ mod tests {
 
         // native：sim-only RPC 一律如实报不支持（t40/G5 守卫）
         let mut nat = AppState::new(std::sync::Arc::new(EngineRegistry::new()));
+        /* t46/A：native 注册一台设备，才能覆盖 freeze / force_renew / renew 的正向路径 */
+        nat.registry.add_device(DeviceConfig {
+            device_id: 1,
+            mac: [2, 0, 0, 0, 0, 1],
+            ipv4: "192.168.101.100".parse().unwrap(),
+            unit_id: 1,
+            memory_size: 100,
+        });
         nat.set_native(true);
+        let txi = nat.tx_inject.clone();   /* t46/A：包在 Arc 之前留一份句柄用于断言 */
         let app = router(std::sync::Arc::new(nat));
-        /* t40b：freeze/unfreeze 在 native 也可用（台架主路径） */
+        /* t40b：freeze/unfreeze 在 native 可用（台架主路径） */
         for m in ["devices.freeze", "devices.unfreeze"] {
             let r = dispatch(&app, json!({ "method": m, "params": { "device_id": 1 } })).await;
-            assert_eq!(r["ok"], false, "{m} 需要设备存在（native 空注册表应报 not found，而不是 sim-only）: {r}");
-            let msg = r["error"]["message"].as_str().unwrap_or("");
-            assert!(!msg.contains("sim"), "{m} 在 native 不得再报 sim-only: {r}");
+            assert_eq!(r["ok"], true, "{m} 在 native 应可用: {r}");
         }
-        for m in ["devices.mark", "devices.renew_all", "devices.remove"] {
+        for m in ["devices.mark", "devices.remove"] {
             let r = dispatch(&app, json!({ "method": m, "params": { "device_id": 1 } })).await;
             assert_eq!(r["ok"], false, "{m} 在 native 必须报不支持: {r}");
             let msg = r["error"]["message"].as_str().unwrap_or("");
             assert!(msg.contains("sim"), "{m} 错误信息应说明 sim-only: {r}");
         }
+        /* t46/A：native 的 force_renew 恢复可用（NativeLoop::tick 每拍 drain tx_inject 并发线上） */
         let r = dispatch(&app, json!({ "method": "devices.force_renew", "params": { "device_id": 1 } })).await;
-        assert_eq!(r["ok"], false, "native 的 force_renew 必须报错（原实现回报 injected:true 但无人消费）: {r}");
+        assert_eq!(r["ok"], true, "native 的 force_renew 应可用（t46/A）: {r}");
+        assert_eq!(r["result"]["transport"], "tx", "native 必须走 tx 注入: {r}");
+        assert_eq!(txi.lock().unwrap().len(), 1, "native 的 FORCERENEW 必须落进 tx_inject 队列");
+        /* t46/A：renew / renew_all 也在 native 恢复（走 cmd 队列 → assembly → 出站队列 → pcap） */
+        for m in ["devices.renew", "devices.renew_all"] {
+            let p = if m.ends_with("all") { json!({}) } else { json!({ "device_id": 1 }) };
+            let r = dispatch(&app, json!({ "method": m, "params": p })).await;
+            let msg = r["error"]["message"].as_str().unwrap_or("");
+            assert!(!msg.contains("sim"), "{m} 在 native 不得再报 sim-only: {r}");
+        }
     }
 
     #[tokio::test]

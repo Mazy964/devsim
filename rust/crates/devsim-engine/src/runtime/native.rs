@@ -23,6 +23,10 @@ pub struct NativeLoop {
     drained_total: std::cell::Cell<u64>,
     fed_total: std::cell::Cell<u64>,
     unknown_total: std::cell::Cell<u64>,
+    /// t46/A：native 外部注入帧队列（RPC devices.force_renew 走这里）。
+    /// tick 线程每拍 drain，按 Critical 压入出站队列，由 pcap 直接发到线上
+    /// （当年 devices.force_renew 在 native 被禁用，正是因为这里没有消费者）。
+    tx_inject: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
 }
 
 /// wpcap.dll 已在导入表加载，直接取其 pcap_lib_version 字符串（t13 启动行证据链）。
@@ -74,7 +78,7 @@ impl NativeLoop {
         // t13 加固：启动行打 pcap 版本与 wpcap.dll 实际路径（现场证据链）
         let wpcap_path = Self::find_wpcap_path().unwrap_or_else(|| "wpcap.dll NOT FOUND".into());
         eprintln!("[native] pcap_lib_version={} wpcap={}", pcap_lib_version_str(), wpcap_path);
-        Ok(Self { assembly, stream, tx, queue, sent_total: std::cell::Cell::new(0), arp_total: std::cell::Cell::new(0), drained_total: std::cell::Cell::new(0), fed_total: std::cell::Cell::new(0), unknown_total: std::cell::Cell::new(0) })
+        Ok(Self { assembly, stream, tx, queue, sent_total: std::cell::Cell::new(0), arp_total: std::cell::Cell::new(0), drained_total: std::cell::Cell::new(0), fed_total: std::cell::Cell::new(0), unknown_total: std::cell::Cell::new(0), tx_inject: None })
     }
 
     /// 沿 PATH 与 exe 目录找 wpcap.dll 实际加载路径（尽力而为）。
@@ -131,8 +135,21 @@ impl NativeLoop {
         eprintln!("[native] shutdown_flush: RELEASE queued={queued} sent={sent} errs={errs} sent_total={}", self.sent_total.get());
     }
 
+    /// t46/A：接入外部注入帧队列（main 在 NativeLoop::open 之后调用）。
+    pub fn set_tx_inject(&mut self, q: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+        self.tx_inject = Some(q);
+    }
+
+    /// t46/A：把挂起的注入帧搬进出站队列（Critical 优先，直接发线上）。
+    fn drain_tx_inject(&mut self) -> usize {
+        let Some(q) = self.tx_inject.clone() else { return 0 };
+        crate::net::inject::drain_inject_into(&self.queue, &q)
+    }
+
     /// 单轮：drain → 分派 → 按优先级顺序把队列出空并 sendpacket（同线程）。
     pub fn tick(&mut self, now_ms: u64, now_unix: u64) -> AssemblyStats {
+        // t46/A：先搬注入帧（FORCERENEW 等），与 rx 无关、优先于本拍出站
+        let _injected = self.drain_tx_inject();
         let frames = self.stream.drain();
         self.drained_total.set(self.drained_total.get() + frames.len() as u64);
         let mut core_inbound = Vec::new();
@@ -183,5 +200,32 @@ impl NativeLoop {
             eprintln!("[native] tick sent={sent} errs={errs}");
         }
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// t46/A：native 注入消费者 —— FORCERENEW 帧必须被搬进优先队列（Critical），
+    /// 且第二次 drain 为空（幂等排空）。这条单测替代不了真网卡，但能证「确实有消费者」。
+    #[test]
+    fn t46_inject_frames_reach_outbound_queue() {
+        let queue = std::sync::Arc::new(crate::net::prio::PrioQueue::new(1024));
+        let inj: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mac = [0x02u8, 0x00, 0x9a, 0x41, 0x00, 0x01];
+        inj.lock().unwrap().push(crate::proto::dhcp::build_force_renew(mac, 0x1234_5678));
+        assert_eq!(inj.lock().unwrap().len(), 1);
+
+        let n = drain_inject_into(&queue, &inj);
+        assert_eq!(n, 1, "应搬运 1 帧");
+        assert!(inj.lock().unwrap().is_empty(), "队列必须被排空（无界增长的旧缺陷）");
+
+        let (prio, frame) = queue.pop().expect("帧应进优先队列");
+        assert!(matches!(prio, crate::net::prio::Priority::Critical), "FORCERENEW 必须走 Critical");
+        assert_eq!(u16::from_be_bytes([frame[12], frame[13]]), 0x0800, "应为 IPv4 帧");
+
+        assert_eq!(drain_inject_into(&queue, &inj), 0, "第二次 drain 必须为 0（幂等）");
     }
 }

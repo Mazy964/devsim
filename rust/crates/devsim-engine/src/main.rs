@@ -201,6 +201,9 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let dev_flags: devsim_engine::runtime::DeviceFlagsMap =
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    /* t46/A：native 出站注入队列（devices.force_renew → NativeLoop::tick drain → pcap 发线上） */
+    let tx_inject: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     // S502b：优雅停机信号通道（**只由 HTTP system.shutdown 触发**；devices.stop_all
     // 只停设备、不发该信号）。run_guarded kill 无 ctrlc ⇒ system.shutdown 是 RELEASE
@@ -223,6 +226,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
             assembly.set_cmd_queue(cmd_q.clone());
             assembly.set_dev_flags(dev_flags.clone());
             let queue = assembly.queue.clone();
+            let txi = tx_inject.clone();   /* t46/A：传给两个 spawn 分支里的 NativeLoop */
             spawn_heartbeat_logger(&HEARTBEAT_ALIVE);
             let t0 = now_ms();
             let dev_count = cfg.device_count;
@@ -241,6 +245,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
                         // F6（C1 严格化）：pcap 句柄在使用线程上创建
                         let mut nl = devsim_engine::runtime::native::NativeLoop::open(nic, assembly, queue, 4096)
                             .unwrap_or_else(|e| panic!("open native failed: {e}"));
+                        nl.set_tx_inject(txi.clone());   /* t46/A：FORCERENEW 出站注入 */
                         native_engine_loop(nl, t0, dev_count, stop_rx)
                     })
                     .expect("spawn engine-tick-main");
@@ -253,6 +258,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
                         // F6（C1 严格化）：pcap 句柄在使用线程上创建（API 模式同口径）
                         let mut nl = devsim_engine::runtime::native::NativeLoop::open(nic, assembly, queue, 4096)
                             .unwrap_or_else(|e| panic!("open native failed: {e}"));
+                        nl.set_tx_inject(txi.clone());   /* t46/A：FORCERENEW 出站注入 */
                         native_engine_loop(nl, t0, dev_count, stop_rx)
                     })
                     .expect("spawn engine-tick");
@@ -300,6 +306,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     let mut st = devsim_engine::api::AppState::new(registry);
     st.cmd_q = cmd_q.clone();          /* t40：与 Assembly 共享同一条队列 */
     st.dev_flags = dev_flags.clone();  /* t40：status.frozen/marked 来源 */
+    st.tx_inject = tx_inject.clone();  /* t46/A：native FORCERENEW 出站注入 */
     st.set_native(native.is_some());   /* t40：native 明确拒绝 sim-only RPC */
     let state = Arc::new(st);
     state.set_inject_queue(inject_q.clone());   /* t32：RPC devices.force_renew 用 */
