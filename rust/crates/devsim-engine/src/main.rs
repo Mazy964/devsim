@@ -267,7 +267,11 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
         #[cfg(not(feature = "native"))]
         {
             let _ = (nic_name, nic_mac);
-            panic!("--native 需要 --features native 构建");
+            /* t62：未编入 native 时给出可读错误（原为 panic，现场只看到 backtrace） */
+            eprintln!("错误：本 devsim 二进制未编入 native 能力（pcap/实网收发）。");
+            eprintln!("      请用发布命令重建：cargo build --release --features native --target-dir target\\t62");
+            eprintln!("      自检：devsim.exe --help 应显示 --native；或见 scripts/release_devsim.ps1");
+            std::process::exit(2);
         }
     } else {
         let mut assembly = devsim_engine::runtime::EngineAssembly::new(cfg.clone(), registry.clone(), now_ms(), now_unix(), now_nanos());

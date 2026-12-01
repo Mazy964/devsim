@@ -386,6 +386,12 @@ pub struct DhcpClient {
     /// t32/035748：收到 DHCPFORCERENEW 的次数与最后一次的 unix 时间（台架判据）
     pub forcerenew_rx: u32,
     pub last_forcerenew_unix: u64,
+    /// t62/F1：收到 DHCPNAK 的累计次数（/status 暴露 dhcp_nak_count）
+    pub dhcp_nak_count: u32,
+    /// 连续 NAK 次数（用于 2s→4s→8s→16s→30s 退避；成功 ACK 复位）
+    nak_streak: u32,
+    /// t62-review m1：最后一次 NAK 的 unix 秒（判「还在不在 NAK」）
+    pub last_nak_unix: u64,
 }
 
 impl DhcpClient {
@@ -420,6 +426,9 @@ impl DhcpClient {
             rng,
             forcerenew_rx: 0,
             last_forcerenew_unix: 0,
+            dhcp_nak_count: 0,
+            nak_streak: 0,
+            last_nak_unix: 0,
         }
     }
 
@@ -460,6 +469,28 @@ impl DhcpClient {
                 self.arm(now_ms, self.cfg.first_discover_wait_ms);
                 Step::Send(Tx::Discover)
             }
+        }
+    }
+
+    /// t62/F1：收到 DHCPNAK ⇒ 弃址回 INIT，**不得再用旧 IP 发 REQUEST**。
+    /// 首次 NAK 立即 DISCOVER；连续 NAK 按 2s→4s→8s→16s→30s 退避（防 NAK 风暴自激）。
+    fn on_nak_restart(&mut self, now_ms: u64, now_unix: u64) -> Step {
+        self.dhcp_nak_count = self.dhcp_nak_count.saturating_add(1);
+        self.last_nak_unix = now_unix;
+        self.nak_streak = self.nak_streak.saturating_add(1);
+        self.lease = None;
+        self.extra_leases.clear();
+        self.cached_requested_ip = None;   /* 关键：DISCOVER 的 opt50 不得再要旧 IP */
+        self.sec_state = 3;
+        self.attempt = 0;
+        self.state = ClientState::Init;
+        if self.nak_streak <= 1 {
+            self.start(now_ms)
+        } else {
+            let shift = (self.nak_streak - 2).min(4);
+            let delay = (2000u64 << shift).min(30_000);
+            self.arm(now_ms, delay);
+            Step::None
         }
     }
 
@@ -603,33 +634,35 @@ impl DhcpClient {
             let sid = rx.server_id;
             match sid {
                 None => {
-                    self.lease = None;
-                    self.extra_leases.clear();
-                    self.sec_state = 3;
-                    self.attempt = 0;
-                    self.state = ClientState::Init;
-                    return Some(self.start(now_ms));
+                    return Some(self.on_nak_restart(now_ms, now_unix));
                 }
                 Some(sid) => {
                     let primary_hit = self.lease.as_ref().map(|l| l.server_id == sid).unwrap_or(false);
                     self.extra_leases.retain(|l| l.server_id != sid);
+                    // t62/F1：在建址阶段（INIT-REBOOT / SELECTING / REQUESTING）收到的 NAK，
+                    // 无论 server_id 是否等于缓存租约的 server，都说明该地址无效 => 必须弃址重启；
+                    // 否则客户端会拿旧 ciaddr 无限 REQUEST（现场 NAK 风暴的成因之一）。
+                    let mid_acquire = matches!(self.state, ClientState::InitReboot | ClientState::Selecting | ClientState::Requesting);
+                    if mid_acquire && !primary_hit {
+                        return Some(self.on_nak_restart(now_ms, now_unix));
+                    }
                     if primary_hit {
                         // R9 修正：dual_enabled=false 时 extra 恒空（ACK 臂已门控），
                         // primary 被 NAK 直接回 DORA；非 primary NAK 走 B2 忽略语义。
                         if !self.cfg.dual_enabled {
-                            self.lease = None;
-                            self.attempt = 0;
-                            self.state = ClientState::Init;
-                            return Some(self.start(now_ms));
+                            return Some(self.on_nak_restart(now_ms, now_unix));
                         }
                         // primary 被 NAK：primary 弃址回 DORA；extra 保留（engine 层随后
                         // 通过 extra → primary 迁移恢复双网关语义由调用方处理）。
                         self.lease = self.extra_leases.pop();
                         if self.lease.is_none() {
-                            self.attempt = 0;
-                            self.state = ClientState::Init;
-                            return Some(self.start(now_ms));
+                            // B1(t62-review)：dual=true 且 extra 空 —— 与单网关同型，必须走统一
+                            // 弃址路径（清 opt50 缓存 / 计数 / 退避），否则 DISCOVER 仍带死 opt50。
+                            return Some(self.on_nak_restart(now_ms, now_unix));
                         }
+                        // M1(t62-review)：primary 由 extra 顶替后，opt50 缓存必须指向**新** primary，
+                        // 否则下一次 DISCOVER 会拿被 NAK 的旧地址去要。
+                        self.cached_requested_ip = self.lease.as_ref().map(|l| l.ip);
                         return Some(Step::None);
                     }
                     return Some(Step::None);
@@ -658,6 +691,7 @@ impl DhcpClient {
                 self.lease = Some(Lease { ip, server_id: sid, lease_secs, obtained_unix: now_unix, netmask: rx.netmask, router: rx.router });   // S441/t25
                 self.state = ClientState::Bound;
                 self.attempt = 0;
+                self.nak_streak = 0;   /* t62/F1: 成功 ACK 复位退避 */
                 self.deadline_ms = 0;
                 // B1：排程二轮双租约启动时刻
                 if self.cfg.dual_enabled {
@@ -1376,5 +1410,91 @@ mod tests {
         assert_eq!(c.last_forcerenew_unix, 1_800_000_000);
         assert_eq!(c.state, ClientState::Selecting, "重新 DORA 时应进入 SELECTING");
         assert!(c.lease().is_none(), "FORCERENEW 必须清掉旧租约");
+    }
+    #[test]
+    fn t62_nak_in_init_reboot_abandons_cached_ip_and_discovers() {
+        let cached = Lease { ip: "10.10.10.75".parse().unwrap(), server_id: "10.10.12.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX, ..Default::default() };
+        let mut c = DhcpClient::new(mac(), DhcpConfig::default(), Some(cached), UNIX + 100, 77);
+        assert_eq!(c.state, ClientState::InitReboot);
+        let Step::Send(Tx::RequestReboot { ciaddr }) = c.start(NOW) else { panic!() };
+        assert_eq!(ciaddr.to_string(), "10.10.10.75");
+        // NAK 的 server_id 与缓存租约不同（现场形态）——仍必须弃址回 INIT
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.10.1".parse().unwrap()), lease_secs: None, ..Default::default() };
+        let Step::Send(Tx::Discover) = c.on_packet(NOW + 2, UNIX, &nak).expect("NAK 必须触发 DISCOVER") else { panic!("NAK 后应立刻 DISCOVER") };
+        assert_eq!(c.state, ClientState::Selecting);
+        assert!(c.lease().is_none(), "NAK 必须清掉缓存租约");
+        assert_eq!(c.cached_requested_ip, None, "DISCOVER 的 opt50 不得再要旧 IP");
+        assert_eq!(c.dhcp_nak_count, 1);
+    }
+
+    #[test]
+    fn t62_consecutive_naks_backoff_grows_and_caps() {
+        let mut c = DhcpClient::new(mac(), DhcpConfig::default(), None, UNIX, 88);
+        c.start(NOW);
+        let nak = |xid| RxPacket { xid, msg_type: RxType::Nak, yiaddr: None, server_id: None, lease_secs: None, ..Default::default() };
+        // 第 1 次：立即 DISCOVER
+        let Step::Send(Tx::Discover) = c.on_packet(NOW, UNIX, &nak(c.xid)).unwrap() else { panic!() };
+        // 第 2/3/4 次：不立即发，deadline 递增 2s/4s/8s
+        let d0 = c.deadline_ms();
+        assert_eq!(c.on_packet(NOW + 10, UNIX, &nak(c.xid)).unwrap(), Step::None);
+        let d1 = c.deadline_ms();
+        assert_eq!(c.on_packet(NOW + 20, UNIX, &nak(c.xid)).unwrap(), Step::None);
+        let d2 = c.deadline_ms();
+        assert_eq!(c.on_packet(NOW + 30, UNIX, &nak(c.xid)).unwrap(), Step::None);
+        let d3 = c.deadline_ms();
+        assert_eq!(d1, NOW + 10 + 2000, "第 2 次 NAK 退避 2s");
+        assert_eq!(d2, NOW + 20 + 4000, "第 3 次 4s");
+        assert_eq!(d3, NOW + 30 + 8000, "第 4 次 8s");
+        assert_eq!(c.dhcp_nak_count, 4);
+    }
+
+    #[test]
+    fn t62_ack_resets_nak_streak() {
+        let mut c = DhcpClient::new(mac(), DhcpConfig::default(), None, UNIX, 99);
+        c.start(NOW);
+        let nak = |xid| RxPacket { xid, msg_type: RxType::Nak, yiaddr: None, server_id: None, lease_secs: None, ..Default::default() };
+        c.on_packet(NOW, UNIX, &nak(c.xid)).unwrap();
+        let _ = c.on_packet(NOW + 1, UNIX, &nak(c.xid));
+        assert!(c.nak_streak >= 2);
+        // 走到 ACK：重新 DISCOVER→OFFER→REQUEST→ACK
+        let _ = c.on_timeout(NOW + 60_000, UNIX);
+        let o = offer(c.xid);
+        c.on_packet(NOW + 60_001, UNIX, &o).unwrap();
+        c.on_packet(NOW + 60_002, UNIX, &ack(c.xid, None)).unwrap();
+        assert_eq!(c.state, ClientState::Bound);
+        assert_eq!(c.nak_streak, 0, "成功 ACK 必须复位连续 NAK 计数");
+    }
+    #[test]
+    fn t62_dual_nak_with_empty_extra_restarts_and_clears_opt50() {
+        // B1(t62-review)：dual=true + primary 被 NAK + extra 空 —— 必须与单网关同型弃址
+        let mut cfg = DhcpConfig::default();
+        cfg.dual_enabled = true;
+        let cached = Lease { ip: "10.10.10.75".parse().unwrap(), server_id: "10.10.10.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX, ..Default::default() };
+        let mut c = DhcpClient::new(mac(), cfg, Some(cached), UNIX + 100, 111);
+        assert_eq!(c.state, ClientState::InitReboot);
+        let _ = c.start(NOW);
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.10.1".parse().unwrap()), lease_secs: None, ..Default::default() };
+        let Step::Send(Tx::Discover) = c.on_packet(NOW + 1, UNIX + 100, &nak).expect("dual+extra 空也必须 DISCOVER") else { panic!() };
+        assert!(c.lease().is_none());
+        assert_eq!(c.cached_requested_ip, None, "DISCOVER 不得再带被 NAK 的旧 opt50");
+        assert_eq!(c.dhcp_nak_count, 1);
+        assert_eq!(c.last_nak_unix, UNIX + 100);
+    }
+
+    #[test]
+    fn t62_dual_nak_promotes_extra_and_opt50_follows_new_primary() {
+        // M1(t62-review)：extra 顶替 primary 后，opt50 缓存必须指向新 primary
+        let mut cfg = DhcpConfig::default();
+        cfg.dual_enabled = true;
+        let mut c = DhcpClient::new(mac(), cfg, None, UNIX, 222);
+        let extra = Lease { ip: "10.10.12.9".parse().unwrap(), server_id: "10.10.12.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX, ..Default::default() };
+        c.extra_leases.push(extra.clone());
+        let primary = Lease { ip: "10.10.10.75".parse().unwrap(), server_id: "10.10.10.1".parse().unwrap(), lease_secs: 3600, obtained_unix: UNIX, ..Default::default() };
+        c.lease = Some(primary);
+        c.state = ClientState::Bound;
+        let nak = RxPacket { xid: c.xid, msg_type: RxType::Nak, yiaddr: None, server_id: Some("10.10.10.1".parse().unwrap()), lease_secs: None, ..Default::default() };
+        assert_eq!(c.on_packet(NOW, UNIX, &nak).unwrap(), Step::None, "extra 顶替时应静默换主");
+        assert_eq!(c.lease().map(|l| l.ip), Some(extra.ip));
+        assert_eq!(c.cached_requested_ip, Some(extra.ip), "opt50 必须跟随新 primary");
     }
 }

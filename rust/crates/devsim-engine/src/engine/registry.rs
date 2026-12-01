@@ -31,6 +31,10 @@ struct Inner {
     started_at: Option<std::time::Instant>,
     /// t32/035748：FORCERENEW 计数与最后时间（device_id -> (count, unix)）
     renew: HashMap<u32, (u32, u64)>,
+    /// t62/F1：DHCPNAK 累计
+    nak: HashMap<u32, u32>,
+    /// t62-review m1：最后一次 NAK 的 unix 秒
+    nak_unix: HashMap<u32, u64>,
 }
 
 /// 引擎注册表。
@@ -129,6 +133,29 @@ impl EngineRegistry {
     }
 
     /// t32/035748：查询某设备的 FORCERENEW 统计（次数, 最后 unix 时间）。
+    /// t62/F1：DHCPNAK 计数（/status 暴露 dhcp_nak_count）
+    pub fn note_dhcp_nak(&self, device_id: u32) {
+        let mut g = self.inner.lock().unwrap();
+        let e = g.nak.entry(device_id).or_insert(0u32);
+        *e = e.saturating_add(1);
+    }
+
+    /// t62-review m1：最后一次 NAK 的 unix 秒（0=从未）
+    pub fn note_dhcp_nak_unix(&self, device_id: u32, now_unix: u64) {
+        let mut g = self.inner.lock().unwrap();
+        g.nak_unix.insert(device_id, now_unix);
+    }
+
+    pub fn dhcp_last_nak_unix(&self, device_id: u32) -> u64 {
+        let g = self.inner.lock().unwrap();
+        g.nak_unix.get(&device_id).copied().unwrap_or(0)
+    }
+
+    pub fn dhcp_nak_count(&self, device_id: u32) -> u32 {
+        let g = self.inner.lock().unwrap();
+        g.nak.get(&device_id).copied().unwrap_or(0)
+    }
+
     pub fn force_renew_stats(&self, device_id: u32) -> (u32, u64) {
         let g = self.inner.lock().unwrap();
         g.renew.get(&device_id).copied().unwrap_or((0, 0))

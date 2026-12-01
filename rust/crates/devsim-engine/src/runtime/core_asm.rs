@@ -555,11 +555,17 @@ impl EngineAssembly {
             if rx.msg_type == proto::dhcp::RxType::ForceRenew {
                 self.registry.note_force_renew(self.slots[idx].cfg.device_id, now_unix);
             }
+            let nak_before = self.slots[idx].client.dhcp_nak_count;
             if let Some(step) = self.slots[idx].client.on_packet(now_ms, now_unix, &rx) {
                 if let proto::dhcp::Step::Send(tx) = step {
                     let f = self.client_frame(&self.slots[idx], &tx);
                     self.queue.push(Priority::Normal, f);
                 }
+            }
+            /* t62/F1：NAK 计数进注册表（/status 暴露 dhcp_nak_count） */
+            if self.slots[idx].client.dhcp_nak_count != nak_before {
+                self.registry.note_dhcp_nak(self.slots[idx].cfg.device_id);
+                self.registry.note_dhcp_nak_unix(self.slots[idx].cfg.device_id, now_unix);
             }
             if self.slots[idx].client.state == ClientState::Bound {
                 // t13 双网关双租约：每次 Bound 都取 lease，按 ips 去重受理（军规：两通信核

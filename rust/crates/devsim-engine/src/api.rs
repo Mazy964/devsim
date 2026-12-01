@@ -348,6 +348,10 @@ fn status_json(st: &AppState) -> Value {
                 /* t32/035748：FORCERENEW 计数与最后时间（0 表示从未收到） */
                 "forcerenew_rx": st.registry.force_renew_stats(id).0,
                 "last_forcerenew_unix": st.registry.force_renew_stats(id).1,
+                /* t62/F1：DHCPNAK 计数（>0 说明曾弃址回 INIT） */
+                "dhcp_nak_count": st.registry.dhcp_nak_count(id),
+                /* t62-review m1：最后一次 NAK 的 unix 秒（0=从未） */
+                "last_nak_unix": st.registry.dhcp_last_nak_unix(id),
                 /* t40：冻结 / 标记计数（由 tick 线程回写） */
                 "frozen": flags.get(&id).map(|f| f.frozen).unwrap_or(false),
                 "marked": flags.get(&id).map(|f| f.marked).unwrap_or(0),
