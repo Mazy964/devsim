@@ -75,6 +75,9 @@ pub struct SimLoop {
     pub assembly: EngineAssembly,
     pub server: FakeDhcpServer,
     pub dropped_unicast: u64,
+    /// t32/035748：外部注入帧（RPC devices.force_renew 等）——每 tick 取出并入 inbound，
+    /// 走与真实网络完全相同的解析/状态机路径。None = 不启用注入。
+    pub inject: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
 }
 
 impl SimLoop {
@@ -84,6 +87,11 @@ impl SimLoop {
             outbound.push(f);
         }
         let mut inbound: Vec<Vec<u8>> = Vec::new();
+        /* t32：外部注入帧（FORCERENEW 等）先并入 inbound */
+        if let Some(q) = &self.inject {
+            let mut g = q.lock().unwrap();
+            for f in g.drain(..) { inbound.push(f); }
+        }
         for f in outbound {
             if let Some(reply) = self.server.respond(&f) {
                 inbound.push(reply);

@@ -23,6 +23,9 @@ pub struct AppState {
     pub shutdown_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// G1（t26）：serve 启动时刻（/status.elapsed_s 的基准）。
     pub started_at: std::time::Instant,
+    /// t32/035748：外部注入帧队列（sim 模式由 main 注入 SimLoop；None = 不可注入）。
+    /// RPC devices.force_renew 用它把 FORCERENEW 送进引擎的收包路径。
+    pub inject: std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>>,
 }
 
 impl AppState {
@@ -32,7 +35,13 @@ impl AppState {
             memories: std::sync::Mutex::new(HashMap::new()),
             shutdown_hook: std::sync::Mutex::new(None),
             started_at: std::time::Instant::now(),
+            inject: std::sync::Mutex::new(None),
         }
+    }
+
+    /// t32：注入「外部帧队列」（sim 模式的 SimLoop 每 tick 取走并喂进状态机）。
+    pub fn set_inject_queue(&self, q: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+        *self.inject.lock().unwrap() = Some(q);
     }
 
     /// A1：native serve 注入停机钩子（幂等：后注入覆盖前者）。
@@ -110,6 +119,31 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
             Ok(json!({ "stopped": id }))
         }
         "devices.start_all" => Ok(json!({ "started": st.registry.start_all() })),
+        /* t32/035748：向指定设备注入一个 DHCPFORCERENEW（RFC 3203）—— 台架单测用。
+           正式场景应由网关发；这里只为在纯引擎环境里验证从站侧行为。 */
+        "devices.force_renew" => {
+            let id = get_u32("device_id").ok_or("params.device_id required")?;
+            let q = st.inject.lock().unwrap().clone()
+                .ok_or("inject queue not available (sim serve only; native 模式请由网关触发)")?;
+            let cfgs = st.registry.configs();
+            let cfg = cfgs.into_iter().find(|c| c.device_id == id)
+                .ok_or_else(|| format!("device {id} not found"))?;
+            let xid = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos()).unwrap_or(1)) | 1;
+            let frame = crate::proto::dhcp::build_force_renew(cfg.mac, xid);
+            q.lock().unwrap().push(frame);
+            Ok(json!({ "injected": true, "device_id": id, "xid": xid,
+                       "mac": cfg.mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
+                       "ip": cfg.ipv4.to_string() }))
+        }
+        /* t32：每台设备的 FORCERENEW 统计（次数 / 最后时间） */
+        "dhcp.state" => {
+            let devs: Vec<_> = st.registry.configs().into_iter().map(|c| {
+                let (n, last) = st.registry.force_renew_stats(c.device_id);
+                json!({ "device_id": c.device_id, "forcerenew_rx": n, "last_forcerenew_unix": last })
+            }).collect();
+            Ok(json!({ "devices": devs }))
+        }
         // S502b：语义拆分 —— devices.stop_all **只停设备**，不再触发进程停机
         // （S498G 定案：原实现把它注入成优雅停机钩子，任何脚本误调即 engine 自杀 → RPC 10061）。
         "devices.stop_all" => Ok(json!({
@@ -180,6 +214,9 @@ fn status_json(st: &AppState) -> Value {
                 "device_id": id,
                 "status": s,
                 "ip": cfgs.get(&id).map(|ip| ip.to_string()),
+                /* t32/035748：FORCERENEW 计数与最后时间（0 表示从未收到） */
+                "forcerenew_rx": st.registry.force_renew_stats(id).0,
+                "last_forcerenew_unix": st.registry.force_renew_stats(id).1,
             })
         })
         .collect();

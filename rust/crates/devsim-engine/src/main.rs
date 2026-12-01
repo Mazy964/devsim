@@ -192,6 +192,10 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     if let Some(v) = dual { cfg.dhcp.dual_enabled = v; }
     if let Some(v) = dual_delay { cfg.dhcp.dual_delay_ms = v; }
     let registry = Arc::new(EngineRegistry::new());
+    /* t32/035748：外部注入帧队列 —— RPC devices.force_renew 往这里塞 FORCERENEW，
+       sim 循环每 tick 取走并喂进状态机（与真实收包同一条路径）。 */
+    let inject_q: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     // S502b：优雅停机信号通道（**只由 HTTP system.shutdown 触发**；devices.stop_all
     // 只停设备、不发该信号）。run_guarded kill 无 ctrlc ⇒ system.shutdown 是 RELEASE
@@ -264,7 +268,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
             ack_reboot: true,
             addr_map,
         };
-        let mut sim = devsim_engine::runtime::sim::SimLoop { assembly, server, dropped_unicast: 0 };
+        let mut sim = devsim_engine::runtime::sim::SimLoop { assembly, server, dropped_unicast: 0, inject: Some(inject_q.clone()) };
         let dev_count = cfg.device_count;
         let t0 = now_ms();
         std::thread::spawn(move || {
@@ -283,6 +287,7 @@ fn serve(port: u16, native: Option<String>, nic_mac: Option<String>, devices: us
     // C5：current_thread
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio ct runtime");
     let state = Arc::new(devsim_engine::api::AppState::new(registry));
+    state.set_inject_queue(inject_q.clone());   /* t32：RPC devices.force_renew 用 */
     // S502b：native 模式注入**优雅停机钩子**（只被 system.shutdown 调用；发信号给 tick
     // 线程执行 shutdown_flush）。sim 模式不注入（system.shutdown 如实回报 shutdown:false）。
     #[cfg(feature = "native")]

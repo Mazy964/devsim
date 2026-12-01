@@ -29,6 +29,8 @@ struct Inner {
     running: bool,
     /// 引擎层计数（阶段1-C 最小统计行）
     started_at: Option<std::time::Instant>,
+    /// t32/035748：FORCERENEW 计数与最后时间（device_id -> (count, unix)）
+    renew: HashMap<u32, (u32, u64)>,
 }
 
 /// 引擎注册表。
@@ -116,6 +118,20 @@ impl EngineRegistry {
 
     pub fn running(&self) -> bool {
         self.inner.lock().unwrap().running
+    }
+
+    /// t32/035748：记录一次 FORCERENEW（core_asm 收到帧时调用）。
+    pub fn note_force_renew(&self, device_id: u32, now_unix: u64) {
+        let mut g = self.inner.lock().unwrap();
+        let e = g.renew.entry(device_id).or_insert((0, 0));
+        e.0 = e.0.saturating_add(1);
+        e.1 = now_unix;
+    }
+
+    /// t32/035748：查询某设备的 FORCERENEW 统计（次数, 最后 unix 时间）。
+    pub fn force_renew_stats(&self, device_id: u32) -> (u32, u64) {
+        let g = self.inner.lock().unwrap();
+        g.renew.get(&device_id).copied().unwrap_or((0, 0))
     }
 
     pub fn device_count(&self) -> usize {

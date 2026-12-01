@@ -383,6 +383,10 @@ impl EngineAssembly {
             chaddr.copy_from_slice(&msg.chaddr()[..6]);
             let Some(rx) = proto::dhcp::rx_from_frame(frame) else { continue };
             let Some(idx) = self.slots.iter().position(|s| s.cfg.mac == chaddr) else { continue };
+            /* t32/035748：FORCERENEW 计数进注册表（/status 与 dhcp.state 可查） */
+            if rx.msg_type == proto::dhcp::RxType::ForceRenew {
+                self.registry.note_force_renew(self.slots[idx].cfg.device_id, now_unix);
+            }
             if let Some(step) = self.slots[idx].client.on_packet(now_ms, now_unix, &rx) {
                 if let proto::dhcp::Step::Send(tx) = step {
                     let f = self.client_frame(&self.slots[idx], &tx);

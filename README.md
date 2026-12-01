@@ -102,6 +102,23 @@ So: **ready = every device is `running`**.
 > `ip` to the subnet-derived address); `mac` is required. A sample lives at `rust/docs/devices.sample.json`.
 > Bad JSON / bad MAC / duplicate ids exit with code 2 and a readable message (never a silent fallback).
 
+> **DHCPFORCERENEW (t32 / 035748 — RFC 3203)**
+>
+> Simulated devices now handle **DHCPFORCERENEW** (DHCP message type 9). On receipt the device
+> clears its lease (primary + secondary + cached requested-IP), returns to INIT and re-runs DORA
+> with a fresh xid; the option-61 client-id fingerprint is unchanged (it lives in `DhcpConfig`).
+>
+> Observability:
+> - per-device `forcerenew_rx` / `last_forcerenew_unix` in `GET /status` (devices[]) and in the
+>   new RPC `{"method":"dhcp.state"}`;
+> - bench trigger (sim only, for unit tests — the real 035748 scenario is driven by the gateway):
+>   `{"method":"devices.force_renew","params":{"device_id":2}}` injects a FORCERENEW into the
+>   engine receive path (same parser/state machine as a real frame).
+>
+> Note: in sim mode the device IP comes from `--devices-file` / the derived subnet, so the re-DORA
+> returns the same address; to reproduce an **IP change** (the 035748 case) point the engine at a
+> different address map (edit `docs/devices.sample.json`) or let the real gateway hand out the new pool.
+
 > **Shutdown semantics (S502b — do not conflate the two verbs)**
 >
 > - `devices.stop_all` stops the **virtual devices only**. The engine keeps running and keeps answering

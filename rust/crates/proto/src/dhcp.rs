@@ -288,7 +288,9 @@ pub struct RxPacket {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RxType { Offer, Ack, Nak }
+pub enum RxType { Offer, Ack, Nak,
+    /// t32/035748：DHCPFORCERENEW（RFC 3203，message type = 9）
+    ForceRenew }
 
 impl Default for RxPacket {
     /// 仅用于测试夹具的 `..Default::default()` 补缺省（S441/t25 新增 netmask/router 后，
@@ -305,6 +307,7 @@ pub fn rx_from_frame(raw: &[u8]) -> Option<RxPacket> {
         Some(v4::MessageType::Offer) => RxType::Offer,
         Some(v4::MessageType::Ack) => RxType::Ack,
         Some(v4::MessageType::Nak) => RxType::Nak,
+        Some(v4::MessageType::ForceRenew) => RxType::ForceRenew,   /* t32/RFC 3203 */
         _ => return None,
     };
 
@@ -327,6 +330,20 @@ pub fn rx_from_frame(raw: &[u8]) -> Option<RxPacket> {
         _ => None,
     };
     Some(RxPacket { xid: m.xid(), msg_type: t, yiaddr, server_id, lease_secs: lease, netmask, router })
+}
+
+/// t32/035748：组一个 DHCPFORCERENEW 帧（RFC 3203，message type=9）。
+/// 服务器→客户端广播：op=BootReply、chaddr=目标设备 MAC、xid 由调用方给（引擎用随机值）。
+pub fn build_force_renew(mac: [u8; 6], xid: u32) -> Vec<u8> {
+    let mut msg = v4::Message::default();
+    msg.set_opcode(v4::Opcode::BootReply)
+        .set_htype(v4::HType::Eth)
+        .set_xid(xid)
+        .set_flags(v4::Flags::default().set_broadcast())
+        .set_chaddr(&mac);
+    msg.opts_mut().insert(v4::DhcpOption::MessageType(v4::MessageType::ForceRenew));
+    let payload = encode_msg(&msg);
+    dhcp_broadcast_frame(mac, &payload)
 }
 
 /// 状态机一步的结果。
@@ -366,6 +383,9 @@ pub struct DhcpClient {
     cached_requested_ip: Option<Ipv4Addr>,
     /// 单播确定性来源（毫秒已够）
     rng: u64,
+    /// t32/035748：收到 DHCPFORCERENEW 的次数与最后一次的 unix 时间（台架判据）
+    pub forcerenew_rx: u32,
+    pub last_forcerenew_unix: u64,
 }
 
 impl DhcpClient {
@@ -398,6 +418,8 @@ impl DhcpClient {
             offers_seen: Vec::new(),
             sec_rng: xid_random(mac, now_nanos ^ 0x5EED_1234) as u64,
             rng,
+            forcerenew_rx: 0,
+            last_forcerenew_unix: 0,
         }
     }
 
@@ -533,6 +555,21 @@ impl DhcpClient {
     /// 收包驱动。primary xid 走主状态机；sec_xid 走二轮子状态机（B1）。
     /// 其余 OFFER（含非本 xid 的）记入 offers_seen 作二轮目标来源（10s 时效在选目标时过滤）。
     pub fn on_packet(&mut self, now_ms: u64, now_unix: u64, rx: &RxPacket) -> Option<Step> {
+        /* t32/035748：DHCPFORCERENEW（RFC 3203）—— 服务器要求客户端立即重做 DHCP。
+           FORCERENEW 自带新 xid（与在建事务无关），故在 xid 过滤之前处理：
+           清租约（含二轮租约与 opt50 缓存）→ 回 Init → 广播 DISCOVER 重新 DORA。
+           client_id/option61 指纹在 cfg 里，全程不变。 */
+        if rx.msg_type == RxType::ForceRenew {
+            self.forcerenew_rx = self.forcerenew_rx.saturating_add(1);
+            self.last_forcerenew_unix = now_unix;
+            self.lease = None;
+            self.extra_leases.clear();
+            self.sec_state = 3;
+            self.attempt = 0;
+            self.cached_requested_ip = None;
+            self.state = ClientState::Init;
+            return Some(self.start(now_ms));
+        }
         if rx.msg_type == RxType::Offer {
             if let (Some(sid), Some(yi)) = (rx.server_id, rx.yiaddr) {
                 self.offers_seen.push((sid, yi, now_unix));
@@ -1301,5 +1338,26 @@ mod tests {
         let b = xid_random(mac(), 999);
         assert_ne!(a, 0);
         assert_ne!(a, b);
+    }
+
+    /// t32/035748：FORCERENEW（RFC 3203）解析 + 从站重新 DORA。
+    #[test]
+    fn t32_forcerenew_parses_and_restarts_dora() {
+        let mac = [2u8, 0, 0x9a, 0x41, 0, 7];
+        let frame = build_force_renew(mac, 0x1234_5678);
+        let rx = rx_from_frame(&frame).expect("FORCERENEW 帧必须可解析");
+        assert_eq!(rx.msg_type, RxType::ForceRenew);
+        assert_eq!(rx.xid, 0x1234_5678);
+
+        let mut c = DhcpClient::new(mac, DhcpConfig::default(), None, 1_800_000_000, 42);
+        let step = c.on_packet(1_000, 1_800_000_000, &rx).expect("FORCERENEW 必须产出发送动作");
+        match step {
+            Step::Send(Tx::Discover) => {}
+            other => panic!("期望重新 DISCOVER，实际 {other:?}"),
+        }
+        assert_eq!(c.forcerenew_rx, 1);
+        assert_eq!(c.last_forcerenew_unix, 1_800_000_000);
+        assert_eq!(c.state, ClientState::Selecting, "重新 DORA 时应进入 SELECTING");
+        assert!(c.lease().is_none(), "FORCERENEW 必须清掉旧租约");
     }
 }
