@@ -986,6 +986,33 @@ mod tests {
         assert!(asm.slots[0].client.lease().is_none(), "解冻后 FORCERENEW 应清租约");
     }
 
+
+    /// t46/B：注入帧经 inbound 抵达状态机（native 与 sim 现在走同一条路径）。
+    /// 等价于 native tick 里 core_inbound.extend(injected) 之后的效果。
+    #[test]
+    fn t46b_injected_forcerenew_clears_lease() {
+        let cfg = RuntimeConfig { device_count: 1, ..RuntimeConfig::default() };
+        let registry = std::sync::Arc::new(EngineRegistry::new());
+        let mut asm = EngineAssembly::new(cfg, registry, 0, 1_800_000_000, 1);
+        let lease = proto::dhcp::Lease {
+            ip: std::net::Ipv4Addr::new(10, 10, 10, 11),
+            server_id: std::net::Ipv4Addr::new(10, 10, 10, 2),
+            lease_secs: 3600,
+            obtained_unix: 1_800_000_000,
+            netmask: None,
+            router: None,
+        };
+        asm.slots[0].ips.push(lease.ip);
+        asm.slots[0].bound = true;
+        asm.slots[0].client.force_lease_for_test(lease);
+        asm.slots[0].client.state = ClientState::Bound;
+        let mac = asm.slots[0].cfg.mac;
+        let injected = proto::dhcp::build_force_renew(mac, 0xfeed_0001);
+
+        let _ = asm.tick(1000, 1_800_000_000, std::slice::from_ref(&injected));
+        assert!(asm.slots[0].client.lease().is_none(), "注入的 FORCERENEW 必须被客户端处理（清租约）");
+    }
+
     /// t40/G4：mark 注入 0x88B5 帧 + 计次。
     #[test]
     fn t40_mark_injects_marker_frame() {

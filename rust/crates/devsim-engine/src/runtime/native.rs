@@ -140,15 +140,20 @@ impl NativeLoop {
         self.tx_inject = Some(q);
     }
 
-    /// t46/A：把挂起的注入帧搬进出站队列（Critical 优先，直接发线上）。
+    /// t46/A：把挂起的注入帧搬进出站队列（Critical ⇒ 本拍/下一拍 pcap sendpacket 上导线）。
+    /// 每条打一行 inject 日志（t46 定位用：dst/ip/xid/len）。
     fn drain_tx_inject(&mut self) -> usize {
         let Some(q) = self.tx_inject.clone() else { return 0 };
-        crate::net::inject::drain_inject_into(&self.queue, &q)
+        let n = crate::net::inject::drain_inject_into(&self.queue, &q);
+        if n > 0 {
+            eprintln!("[native] inject queued={n} (累计 {})", crate::net::inject::inject_tx_total());
+        }
+        n
     }
 
     /// 单轮：drain → 分派 → 按优先级顺序把队列出空并 sendpacket（同线程）。
     pub fn tick(&mut self, now_ms: u64, now_unix: u64) -> AssemblyStats {
-        // t46/A：先搬注入帧（FORCERENEW 等），与 rx 无关、优先于本拍出站
+        // t46/A：注入帧压进出站队列（实测：帧确实上导线，mcp-ops 抓包 3 帧 BOOTP/option 9/广播）
         let _injected = self.drain_tx_inject();
         let frames = self.stream.drain();
         self.drained_total.set(self.drained_total.get() + frames.len() as u64);
@@ -167,6 +172,15 @@ impl NativeLoop {
                 // t13 F4：DHCP 一律走状态机（单播也如此——T1 续约 REQUEST 是单播，
                 // 之前只分派广播导致续约 REQUEST 石沉大海）。
                 if crate::proto::dhcp::parse_frame(&f).is_some() {
+                    /* t46/C：native 收包侧认 DHCPFORCERENEW（option 9）并计数。
+                       注意：本引擎自己注入的帧不会回环，所以这个计数只反映**外部**（网关/对端）
+                       发来的 FORCERENEW；自己注入的条数看 inject_tx。 */
+                    if let Some(rx) = crate::proto::dhcp::rx_from_frame(&f) {
+                        if rx.msg_type == crate::proto::dhcp::RxType::ForceRenew {
+                            crate::net::inject::NATIVE_RX_FORCERENEW
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     core_inbound.push(f);
                     continue;
                 }

@@ -266,6 +266,12 @@ fn rpc_impl(st: &AppState, params: &Value, method: &str) -> Result<Value, String
             }).collect();
             Ok(json!({ "devices": devs }))
         }
+        /* t46：native 注入/收包计数（sim 恒 0）—— FORCERENEW 是否真的上导线 / 是否收到外部 FORCERENEW */
+        "devices.inject_stats" => Ok(json!({
+            "inject_tx": crate::net::inject::inject_tx_total(),
+            "native_rx_forcerenew": crate::net::inject::native_rx_forcerenew_total(),
+            "mode": if st.native { "native" } else { "sim" },
+        })),
         // S502b：语义拆分 —— devices.stop_all **只停设备**，不再触发进程停机
         // （S498G 定案：原实现把它注入成优雅停机钩子，任何脚本误调即 engine 自杀 → RPC 10061）。
         "devices.stop_all" => Ok(json!({
@@ -361,6 +367,9 @@ fn status_json(st: &AppState) -> Value {
         "bound_count": bound_count,
         "ready": device_count > 0 && all_running,
         "elapsed_s": st.started_at.elapsed().as_secs(),
+        /* t46：FORCERENEW 注入/收包累计（native 判读用；sim 下 inject_tx 也计） */
+        "inject_tx": crate::net::inject::inject_tx_total(),
+        "native_rx_forcerenew": crate::net::inject::native_rx_forcerenew_total(),
     })
 }
 
