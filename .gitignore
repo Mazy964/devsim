@@ -47,3 +47,8 @@ rust/docs/BENCH_1D_*.md
 rust/docs/CM941Sim_Rust*.md
 rust/docs/judgment_reports/
 rust/docs/判据报告/
+
+# 本地产物与备份目录（2026-12-02，队长裁决不入库）
+/.t40_backup/
+/scripts/.t14_backup/
+/rust/devices*.json*
