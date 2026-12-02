@@ -374,6 +374,13 @@ fn status_json(st: &AppState) -> Value {
         /* t46：FORCERENEW 注入/收包累计（native 判读用；sim 下 inject_tx 也计） */
         "inject_tx": crate::net::inject::inject_tx_total(),
         "native_rx_forcerenew": crate::net::inject::native_rx_forcerenew_total(),
+        /* t14：SYN/ARP/发送侧观测（判定"网关 SYN 无应答"卡在哪一层） */
+        "syn_seen": crate::net::counters::syn_seen(),
+        "synack_queued": crate::net::counters::synack_queued(),
+        "syn_pending_drop": crate::net::counters::syn_pending_drop(),
+        "arp_hit": crate::net::counters::arp_hit(),
+        "arp_miss": crate::net::counters::arp_miss(),
+        "tx_queue_full": crate::net::counters::tx_queue_full(),
     })
 }
 

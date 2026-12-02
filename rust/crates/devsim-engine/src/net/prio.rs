@@ -65,6 +65,7 @@ impl PrioQueue {
         match prio {
             Priority::Normal => {
                 self.dropped_normal_full.fetch_add(1, Ordering::Relaxed);
+                crate::net::counters::TX_QUEUE_FULL.fetch_add(1, Ordering::Relaxed);
                 false
             }
             Priority::Critical => {

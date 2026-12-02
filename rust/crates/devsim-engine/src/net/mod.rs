@@ -13,6 +13,8 @@
 //! the queue is full normal frames are dropped, never critical ones.
 
 pub mod arp;
+/// t14：SYN/ARP/发送侧观测计数（只读统计，供 /status 透出）
+pub mod counters;
 /// t46/A：native 注入帧消费者（lib 层、无特性门，便于单测）
 pub mod inject;
 pub mod prio;

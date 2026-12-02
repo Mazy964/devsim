@@ -155,13 +155,29 @@ pub struct DeviceStack {
     pub reaped_total: u64,
 }
 
+/// t14 修复：把地址前缀"放宽"到**同时包含网关**的程度。
+/// 根因（smoltcp 0.12 `ipv4.rs:282-285`）：入站 ARP 应答若 `source IP` 与本接口不在同一网络，
+/// 会被**直接丢弃**（日志 'arp: source IP address not in same network as us'），于是邻接永远
+/// 无法解析 ⇒ SYN-ACK 永远挂 NeighborPending ⇒ 静默丢、零 RST（实测 syn_pending_drop 78%）。
+/// 而设备 IP 跨 /24（`ip_of()` 每 248 台进一位）与网关很可能不同段，租约 option1 若给 /24 就踩这条。
+fn prefix_covering(ip: Ipv4Addr, gw: Option<Ipv4Addr>, want: u8) -> u8 {
+    match gw {
+        Some(g) if g != ip => {
+            let common = (u32::from(ip) ^ u32::from(g)).leading_zeros() as u8;
+            want.min(common.max(1))
+        }
+        _ => want,
+    }
+}
+
 impl DeviceStack {
     pub fn new(mac: [u8; 6], ipv4: Ipv4Addr, gateway: Option<Ipv4Addr>) -> Self {
         let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
         config.random_seed = 0xC0DE_9410 ^ (u64::from(mac[5]) << 40);
         let mut iface = Interface::new(config, &mut NoopDevice, SmolInstant::now());
+        let pfx0 = prefix_covering(ipv4, gateway, 24);   // t14: 不许把网关挤出本接口网络
         iface.update_ip_addrs(|a| {
-            let _ = a.push(IpCidr::new(IpAddress::Ipv4(ipv4), 24));
+            let _ = a.push(IpCidr::new(IpAddress::Ipv4(ipv4), pfx0));
         });
         if let Some(gw) = gateway {
             let _ = iface.routes_mut().add_default_ipv4_route(gw);
@@ -388,7 +404,8 @@ impl DeviceStack {
     /// S441/t25：带前缀 add——iface 地址前缀由租约 option1 子网掩码驱动。
     /// 硬编码 /24 在池跨段（10.10.10.x ↔ 10.10.11.x）时把网关挤出设备子网：
     /// SYN-ACK 走默认路由到错误下一跳 NeighborPending 永久挂起（静默吞、零 RST）。
-    pub fn add_ipv4_cidr(&mut self, ip: Ipv4Addr, prefix: u8) {
+    pub fn add_ipv4_cidr(&mut self, ip: Ipv4Addr, mut prefix: u8) {
+        prefix = prefix_covering(ip, self.gateway, prefix);   // t14
         // H2：同步直答判据地址集
         if !self.ips.contains(&ip) {
             self.ips.push(ip);
@@ -432,7 +449,8 @@ impl DeviceStack {
     }
 
     /// S441/t25：带前缀 set（幻影替换语义同 set_ipv4，前缀由租约 option1 驱动）。
-    pub fn set_ipv4_cidr(&mut self, ip: Ipv4Addr, prefix: u8) {
+    pub fn set_ipv4_cidr(&mut self, ip: Ipv4Addr, mut prefix: u8) {
+        prefix = prefix_covering(ip, self.gateway, prefix);   // t14
         if ip == self.ipv4 { return; }
         let old = self.ipv4;
         self.ipv4 = ip;
@@ -465,7 +483,24 @@ impl DeviceStack {
         if self.gateway.is_none() {
             self.gateway = Some(gw);
             let _ = self.iface.routes_mut().add_default_ipv4_route(gw);
+            self.widen_addrs_for_gateway();   // t14
         }
+    }
+
+    /// t14：网关确定后，把已有地址的前缀放宽到"包含该网关"，避免 ARP 应答被 smoltcp 丢弃。
+    fn widen_addrs_for_gateway(&mut self) {
+        let Some(gw) = self.gateway else { return };
+        let gwu = u32::from(gw);
+        self.iface.update_ip_addrs(|a| {
+            for cidr in a.iter_mut() {
+                if let IpCidr::Ipv4(v4) = *cidr {
+                    let ip = v4.address();
+                    if ip != gw && (u32::from(ip) ^ gwu).leading_zeros() as u8 > v4.prefix_len() {
+                        *cidr = IpCidr::new(IpAddress::Ipv4(ip), (u32::from(ip) ^ gwu).leading_zeros().max(1) as u8);
+                    }
+                }
+            }
+        });
     }
 
     /// F3（rev-t14）：受理跨池租约时按“IP 归属”加路由——该租约的 /24 经由

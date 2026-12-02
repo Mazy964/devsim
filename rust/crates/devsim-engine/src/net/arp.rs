@@ -105,8 +105,17 @@ impl ArpResponder {
     pub fn handle(&self, frame: &[u8]) -> Option<Vec<u8>> {
         let p = parse_arp(frame)?;
         if !p.is_request { return None; }
-        let (mac, ips) = self.owned.iter().find(|(_, ips)| ips.contains(&p.tpa))?;
-        Some(build_reply(*mac, p.tpa, p.sha, p.spa))
+        // t14：ARP 代答命中/未命中观测（只计不改）
+        match self.owned.iter().find(|(_, ips)| ips.contains(&p.tpa)) {
+            Some((mac, _)) => {
+                crate::net::counters::ARP_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(build_reply(*mac, p.tpa, p.sha, p.spa))
+            }
+            None => {
+                crate::net::counters::ARP_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                None
+            }
+        }
     }
 }
 

@@ -703,7 +703,14 @@ impl EngineAssembly {
         let dport_dbg = if frame.len() >= 38 { u16::from_be_bytes([frame[36], frame[37]]) } else { 0 };
         let hex_dbg: String = frame.iter().take(60).map(|b| format!("{b:02x}")).collect();
         let sip_dbg = if frame.len() >= 38 { std::net::Ipv4Addr::new(frame[26], frame[27], frame[28], frame[29]) } else { std::net::Ipv4Addr::UNSPECIFIED };
-        let mut port = OneShotPort::new(vec![frame]);
+            // t14：SYN 观测（只计不改）——单播 IPv4 + TCP flags&0x02
+    let syn_in: bool = {
+        let ihl = ((frame[14] & 0x0f) as usize) * 4;
+        let tcp = 14 + ihl;
+        frame.len() >= tcp + 14 && frame[14] >> 4 == 4 && frame[23] == 6 && (frame[tcp + 13] & 0x02) != 0
+    };
+    if syn_in { crate::net::counters::SYN_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+let mut port = OneShotPort::new(vec![frame]);
         let unit = self.slots[idx].cfg.unit_id;
         let dev_mac = self.slots[idx].cfg.mac;
         // F1（rev-rt BLOCKER）：out 声明提前——回灌循环必须保留非 ARP 帧
@@ -762,6 +769,18 @@ impl EngineAssembly {
             }
         }
 
+        // t14：统计本拍产出（出栈即计；是否上线看 tx_queue_full 与抓包）
+        {
+            let mut sa = 0u64;
+            for f in &out {
+                if f.len() >= 14 + 20 + 14 && f[12] == 0x08 && f[13] == 0x00 && f[23] == 6 {
+                    let tcp = 14 + 20;
+                    if (f[tcp + 13] & 0x12) == 0x12 { sa += 1; }
+                }
+            }
+            if sa > 0 { crate::net::counters::SYNACK_QUEUED.fetch_add(sa, std::sync::atomic::Ordering::Relaxed); }
+            if syn_in && sa == 0 { crate::net::counters::SYN_PENDING_DROP.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        }
         out
     }
 
